@@ -88,6 +88,7 @@ pub async fn run_web_server(engine: Arc<FishVMicEngine>, port: u16, open_browser
         .route("/ws", get(ws_handler))
         .route("/api/config", get(get_config).post(post_config))
         .route("/api/history", get(get_history))
+        .route("/api/history/replay", post(post_replay_history))
         .route("/api/speak", post(post_speak))
         .route("/api/interrupt", post(post_interrupt))
         .route("/api/test-mic", post(post_test_mic))
@@ -221,9 +222,36 @@ async fn post_config(
     Ok(Json(serde_json::json!({ "ok": true })))
 }
 
+#[derive(Deserialize)]
+struct ReplayHistoryReq {
+    id: u64,
+    #[serde(default = "default_replay_interrupt")]
+    interrupt: bool,
+}
+
+fn default_replay_interrupt() -> bool {
+    true
+}
+
 async fn get_history(State(engine): State<Arc<FishVMicEngine>>) -> Json<serde_json::Value> {
     let items = engine.history.read().unwrap().clone();
     Json(serde_json::json!({ "items": items }))
+}
+
+async fn post_replay_history(
+    State(engine): State<Arc<FishVMicEngine>>,
+    Json(req): Json<ReplayHistoryReq>,
+) -> Result<Json<serde_json::Value>, (StatusCode, Json<ApiErr>)> {
+    let eng = Arc::clone(&engine);
+    tokio::spawn(async move {
+        if let Err(e) = eng.replay_history(req.id, req.interrupt).await {
+            let _ = eng.events.send(EngineEvent::Toast {
+                message: e.to_string(),
+                kind: "error".into(),
+            });
+        }
+    });
+    Ok(Json(serde_json::json!({ "ok": true })))
 }
 
 async fn post_speak(

@@ -25,6 +25,11 @@ export const api = {
     request<{ ok: boolean }>('/api/config', { method: 'POST', body: JSON.stringify(cfg) }),
 
   getHistory: () => request<{ items: SpeechRecord[] }>('/api/history'),
+  replayHistory: (id: number, interrupt = true) =>
+    request<{ ok: boolean }>('/api/history/replay', {
+      method: 'POST',
+      body: JSON.stringify({ id, interrupt }),
+    }),
 
   speak: (text: string, interrupt = false, source = 'keyboard') =>
     request<{ ok: boolean }>('/api/speak', {

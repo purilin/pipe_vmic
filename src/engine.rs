@@ -17,12 +17,16 @@ use crate::wivrn::{
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct SpeechRecord {
+    #[serde(default)]
+    pub id: u64,
     pub timestamp: String,
     pub text: String,
     pub source: String,
     pub model: String,
     pub voice_name: String,
     pub elapsed_ms: u64,
+    #[serde(default)]
+    pub has_audio: bool,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -72,6 +76,9 @@ pub struct FishVMicEngine {
     pub history: RwLock<Vec<SpeechRecord>>,
     pub events: broadcast::Sender<EngineEvent>,
 
+    history_seq: AtomicU64,
+    history_audio: std::sync::Mutex<HashMap<u64, (Vec<u8>, u32)>>,
+
     http: reqwest::Client,
     speak_lock: Mutex<()>,
     cancel_speak: AtomicBool,
@@ -106,6 +113,8 @@ impl FishVMicEngine {
             vmic,
             history: RwLock::new(Vec::new()),
             events,
+            history_seq: AtomicU64::new(0),
+            history_audio: std::sync::Mutex::new(HashMap::new()),
             http: build_shared_http_client(),
             speak_lock: Mutex::new(()),
             cancel_speak: AtomicBool::new(false),
@@ -300,6 +309,7 @@ impl FishVMicEngine {
         });
 
         let mut leftover: Vec<u8> = Vec::new();
+        let mut recorded_pcm: Vec<u8> = Vec::new();
         let mut first_logged = false;
 
         while let Some(chunk) = rx.recv().await {
@@ -325,6 +335,7 @@ impl FishVMicEngine {
                         text: format!("正在发送到虚拟麦克风 (首包 {ttfa}ms)..."),
                     });
                 }
+                recorded_pcm.extend_from_slice(&data);
                 let vmic = Arc::clone(&self.vmic);
                 tokio::task::spawn_blocking(move || {
                     vmic.write_pcm_s16(&data, pcm_rate, 1);
@@ -351,13 +362,28 @@ impl FishVMicEngine {
             tokio::task::spawn_blocking(move || vmic.wait_until_drained(60.0)).await?;
         }
 
+        let rec_id = self.history_seq.fetch_add(1, Ordering::Relaxed) + 1;
+        let has_audio = !self.cancel_speak.load(Ordering::Relaxed) && !recorded_pcm.is_empty();
+        if has_audio {
+            if let Ok(mut cache) = self.history_audio.lock() {
+                if cache.len() >= 30 {
+                    if let Some(&oldest_id) = cache.keys().min() {
+                        cache.remove(&oldest_id);
+                    }
+                }
+                cache.insert(rec_id, (recorded_pcm, pcm_rate));
+            }
+        }
+
         let rec = SpeechRecord {
+            id: rec_id,
             timestamp: Local::now().format("%H:%M:%S").to_string(),
             text: clean.to_string(),
             source: source.to_string(),
             model: params.model,
             voice_name,
             elapsed_ms: t0.elapsed().as_millis() as u64,
+            has_audio,
         };
         {
             let mut hist = self.history.write().unwrap();
@@ -371,6 +397,55 @@ impl FishVMicEngine {
         });
         let _ = self.events.send(EngineEvent::Status { text: "就绪".into() });
         Ok(rec)
+    }
+
+    /// Replay a previously generated speech clip directly from RAM (zero API credit, exact same audio).
+    /// Falls back to re-synthesizing via `speak()` only if the clip was evicted from the cache.
+    pub async fn replay_history(&self, id: u64, interrupt_previous: bool) -> Result<()> {
+        let cached = self
+            .history_audio
+            .lock()
+            .ok()
+            .and_then(|c| c.get(&id).cloned());
+
+        if let Some((pcm, pcm_rate)) = cached {
+            if interrupt_previous {
+                self.interrupt();
+            }
+            let _guard = self.speak_lock.lock().await;
+            self.cancel_speak.store(false, Ordering::Relaxed);
+            let _ = self.events.send(EngineEvent::Status {
+                text: "正在重播已生成音频...".into(),
+            });
+
+            for chunk in pcm.chunks(8192) {
+                if self.cancel_speak.load(Ordering::Relaxed) {
+                    self.vmic.clear();
+                    break;
+                }
+                let data = chunk.to_vec();
+                let vmic = Arc::clone(&self.vmic);
+                tokio::task::spawn_blocking(move || {
+                    vmic.write_pcm_s16(&data, pcm_rate, 1);
+                })
+                .await?;
+            }
+
+            let _ = self.events.send(EngineEvent::Status { text: "就绪".into() });
+            return Ok(());
+        }
+
+        // Fallback if evicted from the 30-clip RAM cache
+        let fallback_text = {
+            let hist = self.history.read().unwrap();
+            hist.iter().find(|r| r.id == id).map(|r| r.text.clone())
+        };
+        if let Some(txt) = fallback_text {
+            self.speak(&txt, "replay", interrupt_previous, false).await?;
+            Ok(())
+        } else {
+            Err(anyhow!("未找到对应的历史音频记录"))
+        }
     }
 
     /// Free headphone-only preview (never leaks into virtual microphone).

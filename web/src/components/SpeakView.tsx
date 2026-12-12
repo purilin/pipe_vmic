@@ -17,7 +17,7 @@ import {
   Smile,
   Search,
   History,
-  RotateCcw,
+  Pencil,
 } from 'lucide-react';
 import { toast } from 'sonner';
 import { api } from '../api';
@@ -795,12 +795,12 @@ export function SpeakView({
                 最近播报
               </span>
               <span className="font-mono text-[10px] text-zinc-600">
-                {history.length > 0 ? `${history.length} · 点击编辑` : '暂无'}
+                {history.length > 0 ? `${history.length} · 点击重播` : '暂无'}
               </span>
             </div>
             {history.length === 0 ? (
               <div className="rounded-xl border border-dashed border-white/[0.06] px-3 py-4 text-center text-[11px] text-zinc-600">
-                发送的语音会记在这里，随时点一下重播
+                发送的语音会记在这里，点卡片直接重播音频
               </div>
             ) : (
               <div className="space-y-1.5">
@@ -808,13 +808,31 @@ export function SpeakView({
                   .reverse()
                   .slice(0, 20)
                   .map((item, idx) => (
-                    <motion.button
-                      key={`${item.timestamp}-${idx}`}
-                      whileTap={{ scale: 0.98 }}
-                      type="button"
-                      title="点击填回输入框编辑或重发"
-                      onClick={() => loadTextIntoEditor(item.text)}
-                      className="group flex w-full items-start justify-between gap-2 rounded-xl border border-white/[0.05] bg-white/[0.02] px-2.5 py-2 text-left transition-colors hover:border-white/15 hover:bg-white/[0.06]"
+                    <motion.div
+                      key={item.id ?? `${item.timestamp}-${idx}`}
+                      whileTap={{ scale: 0.985 }}
+                      role="button"
+                      tabIndex={0}
+                      title="点击直接重播已生成的音频"
+                      onClick={async () => {
+                        setPulseSeq((n) => n + 1);
+                        if (item.id) {
+                          try {
+                            await api.replayHistory(item.id, true);
+                          } catch (err) {
+                            toast.error(err instanceof Error ? err.message : String(err));
+                          }
+                        } else {
+                          handleSend(true, item.text);
+                        }
+                      }}
+                      onKeyDown={(e) => {
+                        if (e.key === 'Enter' || e.key === ' ') {
+                          e.preventDefault();
+                          (e.currentTarget as HTMLDivElement).click();
+                        }
+                      }}
+                      className="group relative flex w-full cursor-pointer items-start justify-between gap-2 rounded-xl border border-white/[0.05] bg-white/[0.02] px-2.5 py-2 text-left transition-colors hover:border-white/15 hover:bg-white/[0.06]"
                     >
                       <div className="min-w-0 flex-1">
                         <div className="line-clamp-2 text-[11px] leading-snug text-zinc-300 group-hover:text-zinc-100">
@@ -824,8 +842,19 @@ export function SpeakView({
                           {item.timestamp} · {item.elapsed_ms}ms
                         </div>
                       </div>
-                      <RotateCcw className="mt-0.5 h-3 w-3 shrink-0 text-zinc-600 transition-colors group-hover:text-emerald-400" />
-                    </motion.button>
+                      <button
+                        type="button"
+                        title="丢入输入框编辑"
+                        aria-label="丢入输入框编辑"
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          loadTextIntoEditor(item.text);
+                        }}
+                        className="mt-0.5 flex h-6 w-6 shrink-0 items-center justify-center rounded-lg border border-transparent text-zinc-500 transition-colors hover:border-white/15 hover:bg-white/10 hover:text-zinc-100"
+                      >
+                        <Pencil className="h-3 w-3" />
+                      </button>
+                    </motion.div>
                   ))}
               </div>
             )}

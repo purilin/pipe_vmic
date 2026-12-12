@@ -68,12 +68,14 @@ export interface ConfigEnvelope {
 }
 
 export interface SpeechRecord {
+  id?: number;
   timestamp: string;
   text: string;
   source: string;
   model: string;
   voice_name: string;
   elapsed_ms: number;
+  has_audio?: boolean;
 }
 
 export interface VoiceSample {
