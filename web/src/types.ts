@@ -1,3 +1,10 @@
+export interface AiStylePreset {
+  id: string;
+  name: string;
+  description: string;
+  prompt: string;
+}
+
 export interface VoicePreset {
   name: string;
   reference_id: string;
@@ -58,11 +65,20 @@ export interface AppConfig {
 
   presets: VoicePreset[];
   quick_phrases: string[];
+
+  ai_api_base?: string;
+  ai_api_key?: string;
+  ai_model?: string;
+  ai_temperature?: number;
+  ai_include_history?: boolean;
+  ai_active_style_id?: string;
+  ai_styles?: AiStylePreset[];
 }
 
 export interface ConfigEnvelope {
   config: AppConfig;
   has_api_key: boolean;
+  has_ai_key?: boolean;
   config_path: string;
   version: string;
 }

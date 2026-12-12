@@ -48,6 +48,17 @@ export const api = {
       method: 'DELETE',
     }),
 
+  aiGenerate: (params: {
+    instruction?: string;
+    current_text?: string;
+    style_id?: string;
+    mode?: 'generate' | 'polish';
+  }) =>
+    request<{ text: string; style_name: string; model: string }>('/api/ai/generate', {
+      method: 'POST',
+      body: JSON.stringify(params),
+    }),
+
   speak: (text: string, interrupt = false, source = 'keyboard') =>
     request<{ ok: boolean }>('/api/speak', {
       method: 'POST',

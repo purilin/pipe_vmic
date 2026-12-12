@@ -1,3 +1,4 @@
+mod ai_director;
 mod config;
 mod engine;
 mod fish_api;

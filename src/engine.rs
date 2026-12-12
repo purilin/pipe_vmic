@@ -180,6 +180,27 @@ impl FishVMicEngine {
         FishAudioClient::with_http(cfg.resolved_api_key(), cfg.resolved_api_base(), self.http.clone())
     }
 
+    pub async fn ai_generate(
+        &self,
+        instruction: &str,
+        current_text: &str,
+        style_id: Option<&str>,
+        mode: &str,
+    ) -> Result<(String, String, String)> {
+        let cfg = self.get_config();
+        let hist = self.history.read().unwrap().clone();
+        crate::ai_director::generate_director_line(
+            &self.http,
+            &cfg,
+            instruction,
+            current_text,
+            style_id,
+            mode,
+            &hist,
+        )
+        .await
+    }
+
     pub fn get_config(&self) -> AppConfig {
         self.config.read().unwrap().clone()
     }

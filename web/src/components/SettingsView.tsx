@@ -1,8 +1,8 @@
 import React, { useEffect, useState } from 'react';
 import { motion } from 'framer-motion';
-import { Eye, EyeOff, Save, Plus, X, KeyRound, Sparkles, Check } from 'lucide-react';
+import { Eye, EyeOff, Save, Plus, X, KeyRound, Sparkles, Check, Wand2, Trash2 } from 'lucide-react';
 import { toast } from 'sonner';
-import { ASR_MODELS, STAGE_VISUALS, TTS_MODELS, type AppConfig, type StageVisualId } from '../types';
+import { ASR_MODELS, STAGE_VISUALS, TTS_MODELS, type AiStylePreset, type AppConfig, type StageVisualId } from '../types';
 import { cn, SectionCard, SegmentedControl, SliderRow, SpringSwitch } from './ui';
 
 interface SettingsViewProps {
@@ -14,6 +14,7 @@ interface SettingsViewProps {
 export function SettingsView({ config, configPath, onSaveConfig }: SettingsViewProps) {
   const [draft, setDraft] = useState<AppConfig>(config);
   const [showKey, setShowKey] = useState(false);
+  const [showAiKey, setShowAiKey] = useState(false);
   const [saving, setSaving] = useState(false);
   const [newKeyterm, setNewKeyterm] = useState('');
 
@@ -370,6 +371,190 @@ export function SettingsView({ config, configPath, onSaveConfig }: SettingsViewP
           </div>
         </SectionCard>
       </div>
+
+      {/* AI Director (OpenAI-Compatible LLM + Style Presets) */}
+      <SectionCard
+        title="AI 台词导演（OpenAI 兼容接口）"
+        subtitle="描述意图自动生成带 Fish Audio 71 种情绪标签与多音字注音的台词，支持自定义风格提示词"
+        action={
+          <span className="inline-flex items-center gap-1 rounded-lg border border-violet-400/25 bg-violet-500/10 px-2 py-0.5 text-[11px] text-violet-300">
+            <Wand2 className="h-3 w-3" />
+            Ctrl+K / /ai 触发
+          </span>
+        }
+      >
+        <div className="space-y-4">
+          {/* Quick Provider Fill Chips */}
+          <div className="flex flex-wrap items-center gap-1.5">
+            <span className="text-[11px] text-zinc-500">快捷填入预设：</span>
+            {[
+              { label: 'DeepSeek', base: 'https://api.deepseek.com/v1', model: 'deepseek-chat' },
+              { label: 'OpenAI', base: 'https://api.openai.com/v1', model: 'gpt-4o-mini' },
+              {
+                label: 'Gemini OpenAI',
+                base: 'https://generativelanguage.googleapis.com/v1beta/openai',
+                model: 'gemini-2.5-flash',
+              },
+              { label: 'OpenRouter', base: 'https://openrouter.ai/api/v1', model: 'deepseek/deepseek-chat' },
+              { label: 'Ollama 本地', base: 'http://127.0.0.1:11434/v1', model: 'qwen2.5:7b' },
+            ].map((prov) => (
+              <button
+                key={prov.label}
+                type="button"
+                onClick={() => {
+                  setField('ai_api_base', prov.base);
+                  setField('ai_model', prov.model);
+                }}
+                className="rounded-lg border border-white/[0.08] bg-white/[0.03] px-2 py-1 text-[11px] text-zinc-300 transition-colors hover:border-violet-400/35 hover:bg-violet-500/10 hover:text-violet-200"
+              >
+                {prov.label}
+              </button>
+            ))}
+          </div>
+
+          <div className="grid grid-cols-1 gap-3 md:grid-cols-3">
+            <div className="space-y-1.5">
+              <label className="text-xs text-zinc-400">API Base URL</label>
+              <input
+                type="text"
+                value={draft.ai_api_base || ''}
+                onChange={(e) => setField('ai_api_base', e.target.value)}
+                placeholder="https://api.deepseek.com/v1"
+                className="w-full rounded-xl border border-white/[0.08] bg-zinc-950 px-3 py-2 font-mono text-xs text-zinc-200 outline-none focus:border-violet-400/40"
+              />
+            </div>
+
+            <div className="space-y-1.5">
+              <label className="text-xs text-zinc-400">AI API Key（也支持 AI_API_KEY 环境变量）</label>
+              <div className="relative">
+                <input
+                  type={showAiKey ? 'text' : 'password'}
+                  value={draft.ai_api_key || ''}
+                  onChange={(e) => setField('ai_api_key', e.target.value)}
+                  placeholder="sk-..."
+                  className="w-full rounded-xl border border-white/[0.08] bg-zinc-950 py-2 pl-3 pr-9 font-mono text-xs text-zinc-200 outline-none focus:border-violet-400/40"
+                />
+                <button
+                  type="button"
+                  onClick={() => setShowAiKey((v) => !v)}
+                  className="absolute right-2.5 top-1/2 -translate-y-1/2 text-zinc-500 hover:text-zinc-300"
+                >
+                  {showAiKey ? <EyeOff className="h-3.5 w-3.5" /> : <Eye className="h-3.5 w-3.5" />}
+                </button>
+              </div>
+            </div>
+
+            <div className="space-y-1.5">
+              <label className="text-xs text-zinc-400">模型名称 (model)</label>
+              <input
+                type="text"
+                value={draft.ai_model || ''}
+                onChange={(e) => setField('ai_model', e.target.value)}
+                placeholder="deepseek-chat"
+                className="w-full rounded-xl border border-white/[0.08] bg-zinc-950 px-3 py-2 font-mono text-xs text-zinc-200 outline-none focus:border-violet-400/40"
+              />
+            </div>
+          </div>
+
+          <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
+            <SliderRow
+              label="创意温度 (AI Temperature)"
+              value={draft.ai_temperature ?? 0.7}
+              min={0.1}
+              max={1.3}
+              step={0.05}
+              onChange={(v) => setField('ai_temperature', v)}
+            />
+            <div className="flex items-center justify-between rounded-xl border border-white/[0.06] bg-zinc-950/60 px-3 py-2">
+              <div>
+                <div className="text-xs text-zinc-200">附带最近 5 条播报上下文</div>
+                <div className="text-[11px] text-zinc-500">让 AI 衔接刚才聊的话题与语气，减少前后割裂</div>
+              </div>
+              <SpringSwitch
+                checked={draft.ai_include_history ?? true}
+                onChange={(v) => setField('ai_include_history', v)}
+              />
+            </div>
+          </div>
+
+          {/* Style Prompt Presets Manager */}
+          <div className="space-y-2.5 border-t border-white/[0.06] pt-4">
+            <div className="flex items-center justify-between">
+              <div>
+                <div className="text-xs font-medium text-zinc-200">风格提示词预设</div>
+                <div className="text-[11px] text-zinc-500">
+                  只需写人设和语气偏好，Fish Audio 的 71 种情绪/音效与注音规范会自动注入
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={() => {
+                  const list = draft.ai_styles ?? [];
+                  const newStyle: AiStylePreset = {
+                    id: `style_${Date.now()}`,
+                    name: `自定义风格 ${list.length + 1}`,
+                    description: '自定义人设提示词',
+                    prompt: '在这里描述你希望 AI 扮演的语气、口癖和常用情绪风格...',
+                  };
+                  setField('ai_styles', [...list, newStyle]);
+                }}
+                className="inline-flex items-center gap-1 rounded-xl border border-violet-400/30 bg-violet-500/10 px-2.5 py-1.5 text-xs font-medium text-violet-200 hover:bg-violet-500/20"
+              >
+                <Plus className="h-3.5 w-3.5" />
+                新增风格
+              </button>
+            </div>
+
+            <div className="grid grid-cols-1 gap-2.5 md:grid-cols-2">
+              {(draft.ai_styles ?? []).map((st, idx) => (
+                <div
+                  key={st.id}
+                  className="space-y-2 rounded-xl border border-white/[0.07] bg-zinc-950/70 p-3"
+                >
+                  <div className="flex items-center justify-between gap-2">
+                    <input
+                      type="text"
+                      value={st.name}
+                      onChange={(e) => {
+                        const next = [...(draft.ai_styles ?? [])];
+                        next[idx] = { ...st, name: e.target.value };
+                        setField('ai_styles', next);
+                      }}
+                      className="flex-1 rounded-lg border border-white/[0.06] bg-zinc-900/80 px-2 py-1 text-xs font-medium text-zinc-100 outline-none focus:border-violet-400/40"
+                    />
+                    <button
+                      type="button"
+                      title="删除此风格"
+                      disabled={(draft.ai_styles ?? []).length <= 1}
+                      onClick={() => {
+                        const next = (draft.ai_styles ?? []).filter((_, i) => i !== idx);
+                        setField('ai_styles', next);
+                        if (draft.ai_active_style_id === st.id && next[0]) {
+                          setField('ai_active_style_id', next[0].id);
+                        }
+                      }}
+                      className="rounded-lg p-1 text-zinc-500 hover:bg-red-500/15 hover:text-red-300 disabled:opacity-30"
+                    >
+                      <Trash2 className="h-3.5 w-3.5" />
+                    </button>
+                  </div>
+                  <textarea
+                    rows={3}
+                    value={st.prompt}
+                    onChange={(e) => {
+                      const next = [...(draft.ai_styles ?? [])];
+                      next[idx] = { ...st, prompt: e.target.value };
+                      setField('ai_styles', next);
+                    }}
+                    placeholder="填写人设、语气和说话风格提示词..."
+                    className="w-full resize-none rounded-lg border border-white/[0.06] bg-zinc-900/60 px-2.5 py-1.5 text-[11px] leading-relaxed text-zinc-300 outline-none focus:border-violet-400/40"
+                  />
+                </div>
+              ))}
+            </div>
+          </div>
+        </div>
+      </SectionCard>
     </div>
   );
 }

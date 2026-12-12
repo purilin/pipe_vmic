@@ -19,6 +19,54 @@ pub const ASR_MODELS: &[(&str, &str)] = &[
 ];
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct AiStylePreset {
+    pub id: String,
+    pub name: String,
+    #[serde(default)]
+    pub description: String,
+    pub prompt: String,
+}
+
+fn default_ai_api_base() -> String { "https://api.deepseek.com/v1".into() }
+fn default_ai_model() -> String { "deepseek-chat".into() }
+fn default_ai_temp() -> f32 { 0.7 }
+fn default_ai_active_style() -> String { "cute".into() }
+fn default_ai_styles() -> Vec<AiStylePreset> {
+    vec![
+        AiStylePreset {
+            id: "natural".into(),
+            name: "自然口语润色".into(),
+            description: "贴近真人日常语音连麦，克制自然".into(),
+            prompt: "保持自然真实的日常口语，避免书面腔。根据语义克制地加入 1 个最贴合的 Fish Audio 情绪或停顿标签，像平时和朋友语音聊天一样自然。".into(),
+        },
+        AiStylePreset {
+            id: "cute".into(),
+            name: "软萌可爱（默认）".into(),
+            description: "轻快软糯、带点俏皮撒娇与治愈感".into(),
+            prompt: "说话风格软萌可爱、轻快亲近，像熟络又元气的好朋友在语音连麦。句子偏短有呼吸感，偶尔自然地在句尾带一点「呀」「嘛」「诶」「哒」「啦」等柔和语气词，委屈或害羞时可以轻轻拖一点小情绪，俏皮时带点轻笑。善用 [happy]、[delighted]、[soft tone]、[chuckling]、[excited]、[embarrassed]、[curious]、[break] 等 Fish Audio 标签，自然灵动、不油腻不刻意。".into(),
+        },
+        AiStylePreset {
+            id: "tsundere".into(),
+            name: "傲娇吐槽".into(),
+            description: "口嫌体正直、简短机灵的吐槽役".into(),
+            prompt: "带有轻微傲娇和机灵吐槽的口吻，说话简短有节奏，嘴硬心软。适合搭配 [sighing]、[sarcastic]、[disdainful]、[embarrassed]、[chuckling] 等标签。".into(),
+        },
+        AiStylePreset {
+            id: "gentle".into(),
+            name: "温柔治愈".into(),
+            description: "轻声细语、舒缓有陪伴感".into(),
+            prompt: "语气温柔舒缓、有耐心和安抚感，节奏放慢。多使用 [soft tone]、[calm]、[empathetic]、[whispering]、[break] 等标签。".into(),
+        },
+        AiStylePreset {
+            id: "jp_chat".into(),
+            name: "中译日自然口语".into(),
+            description: "把中文描述转成地道日语口语 + 情绪标签".into(),
+            prompt: "把用户的中文意图翻译成地道、自然的日常日语口语（タメ口/朋友间自然对话，除非用户要求敬语），并配上最贴切的 Fish Audio 情绪/语气标签。只输出最终日语台词。".into(),
+        },
+    ]
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct VoicePreset {
     pub name: String,
     #[serde(default)]
@@ -196,6 +244,22 @@ pub struct AppConfig {
     pub presets: Vec<VoicePreset>,
     #[serde(default = "default_quick_phrases")]
     pub quick_phrases: Vec<String>,
+
+    // AI Director (OpenAI-compatible LLM)
+    #[serde(default = "default_ai_api_base")]
+    pub ai_api_base: String,
+    #[serde(default)]
+    pub ai_api_key: String,
+    #[serde(default = "default_ai_model")]
+    pub ai_model: String,
+    #[serde(default = "default_ai_temp")]
+    pub ai_temperature: f32,
+    #[serde(default = "default_true")]
+    pub ai_include_history: bool,
+    #[serde(default = "default_ai_active_style")]
+    pub ai_active_style_id: String,
+    #[serde(default = "default_ai_styles")]
+    pub ai_styles: Vec<AiStylePreset>,
 }
 
 impl Default for AppConfig {
@@ -243,6 +307,13 @@ impl Default for AppConfig {
             stage_visual: default_stage_visual(),
             presets: default_presets(),
             quick_phrases: default_quick_phrases(),
+            ai_api_base: default_ai_api_base(),
+            ai_api_key: String::new(),
+            ai_model: default_ai_model(),
+            ai_temperature: default_ai_temp(),
+            ai_include_history: true,
+            ai_active_style_id: default_ai_active_style(),
+            ai_styles: default_ai_styles(),
         }
     }
 }
@@ -287,6 +358,31 @@ impl AppConfig {
             base.trim()
         };
         b.trim_end_matches('/').to_string()
+    }
+
+    pub fn resolved_ai_api_key(&self) -> String {
+        if !self.ai_api_key.trim().is_empty() {
+            return self.ai_api_key.trim().to_string();
+        }
+        for env_name in ["AI_API_KEY", "DEEPSEEK_API_KEY", "OPENAI_API_KEY"] {
+            if let Ok(k) = std::env::var(env_name) {
+                if !k.trim().is_empty() {
+                    return k.trim().to_string();
+                }
+            }
+        }
+        String::new()
+    }
+
+    pub fn resolved_ai_api_base(&self) -> String {
+        let base = if !self.ai_api_base.trim().is_empty() {
+            self.ai_api_base.trim().to_string()
+        } else if let Ok(env_b) = std::env::var("AI_API_BASE") {
+            env_b.trim().to_string()
+        } else {
+            default_ai_api_base()
+        };
+        base.trim_end_matches('/').to_string()
     }
 
     pub fn apply_preset(&mut self, p: &VoicePreset) {

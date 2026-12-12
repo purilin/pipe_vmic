@@ -102,6 +102,7 @@ pub async fn run_web_server(engine: Arc<FishVMicEngine>, port: u16, open_browser
         .route("/api/favorites", get(get_favorites).post(post_add_favorite))
         .route("/api/favorites/play", post(post_play_favorite))
         .route("/api/favorites/:id", delete(delete_favorite))
+        .route("/api/ai/generate", post(post_ai_generate))
         .route("/api/speak", post(post_speak))
         .route("/api/interrupt", post(post_interrupt))
         .route("/api/test-mic", post(post_test_mic))
@@ -219,9 +220,11 @@ async fn handle_ws(socket: WebSocket, engine: Arc<FishVMicEngine>) {
 async fn get_config(State(engine): State<Arc<FishVMicEngine>>) -> Json<serde_json::Value> {
     let cfg = engine.get_config();
     let has_key = !cfg.resolved_api_key().is_empty();
+    let has_ai_key = !cfg.resolved_ai_api_key().is_empty();
     Json(serde_json::json!({
         "config": cfg,
         "has_api_key": has_key,
+        "has_ai_key": has_ai_key,
         "config_path": crate::config::config_path(),
         "version": env!("CARGO_PKG_VERSION"),
     }))
@@ -316,6 +319,42 @@ async fn delete_favorite(
 ) -> Result<Json<serde_json::Value>, (StatusCode, Json<ApiErr>)> {
     engine.delete_favorite(&id).map_err(err_resp)?;
     Ok(Json(serde_json::json!({ "ok": true })))
+}
+
+#[derive(Deserialize)]
+struct AiGenerateReq {
+    #[serde(default)]
+    instruction: String,
+    #[serde(default)]
+    current_text: String,
+    #[serde(default)]
+    style_id: Option<String>,
+    #[serde(default = "default_ai_gen_mode")]
+    mode: String,
+}
+
+fn default_ai_gen_mode() -> String {
+    "generate".into()
+}
+
+async fn post_ai_generate(
+    State(engine): State<Arc<FishVMicEngine>>,
+    Json(req): Json<AiGenerateReq>,
+) -> Result<Json<serde_json::Value>, (StatusCode, Json<ApiErr>)> {
+    let (text, style_name, model) = engine
+        .ai_generate(
+            &req.instruction,
+            &req.current_text,
+            req.style_id.as_deref(),
+            &req.mode,
+        )
+        .await
+        .map_err(err_resp)?;
+    Ok(Json(serde_json::json!({
+        "text": text,
+        "style_name": style_name,
+        "model": model,
+    })))
 }
 
 async fn post_speak(
