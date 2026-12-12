@@ -213,14 +213,36 @@ pub fn inspect_mixer_status(vmic_node_name: &str) -> MixerStatus {
             continue;
         };
         let name = props.get("node.name").and_then(|x| x.as_str()).unwrap_or("").to_string();
-        let desc = props
+        let mclass = props.get("media.class").and_then(|x| x.as_str()).unwrap_or("").to_string();
+        let app_name = props.get("application.name").and_then(|x| x.as_str()).unwrap_or("").trim();
+        let media_name = props.get("media.name").and_then(|x| x.as_str()).unwrap_or("").trim();
+        let node_desc = props
             .get("node.description")
             .or_else(|| props.get("node.nick"))
-            .or_else(|| props.get("application.name"))
             .and_then(|x| x.as_str())
-            .unwrap_or(&name)
-            .to_string();
-        let mclass = props.get("media.class").and_then(|x| x.as_str()).unwrap_or("").to_string();
+            .unwrap_or("")
+            .trim();
+
+        let desc = if mclass == "Stream/Output/Audio" {
+            let base = if !app_name.is_empty() {
+                app_name
+            } else if !node_desc.is_empty() {
+                node_desc
+            } else {
+                &name
+            };
+            if !media_name.is_empty() && media_name != base && media_name != "Playback" && media_name != "AudioStream" {
+                format!("{base} — {media_name}")
+            } else {
+                base.to_string()
+            }
+        } else if !node_desc.is_empty() {
+            node_desc.to_string()
+        } else if !app_name.is_empty() {
+            app_name.to_string()
+        } else {
+            name.clone()
+        };
 
         if name == vmic_node_name {
             vmic_id = Some(id);

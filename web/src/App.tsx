@@ -335,6 +335,7 @@ export default function App() {
               onSaveConfig={handleSaveConfig}
             />
           )}
+          {tab === 'mixer' && <MixerView />}
           {tab === 'vr' && <VrRoutingView telemetry={telemetry} />}
           {tab === 'settings' && (
             <SettingsView
