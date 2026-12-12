@@ -32,7 +32,7 @@
           ];
 
           shellHook = ''
-            export PATH="$PWD/target/release:$PWD/target/debug:$PWD/bin:$PATH"
+            export PATH="$PWD/bin:$PWD/target/release:$PWD/target/debug:$PATH"
             echo ""
             echo "pipe_vmic v1.0.0 (Rust + React/Framer Motion Web UI + Codex TUI)"
             echo "  启动 Web UI:      fish-vmic web        (默认 http://127.0.0.1:17420)"

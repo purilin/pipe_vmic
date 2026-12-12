@@ -795,7 +795,7 @@ export function SpeakView({
                   <div className="min-w-0">
                     <div className="truncate text-xs font-medium">{p.name}</div>
                     <div className="mt-0.5 truncate font-mono text-[10px] text-zinc-500">
-                      {p.model} · {p.speed}x · {p.latency}
+                      {p.model} · {Number(p.speed).toFixed(2)}x · {p.latency}
                     </div>
                   </div>
                   {active && <Volume2 className="h-3.5 w-3.5 shrink-0 text-emerald-400" />}
