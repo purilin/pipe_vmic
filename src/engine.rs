@@ -34,6 +34,36 @@ pub enum EngineEvent {
     ConfigUpdated,
 }
 
+pub fn expand_inline_phonemes(raw: &str) -> String {
+    let bytes = raw.as_bytes();
+    let mut out = String::with_capacity(raw.len());
+    let mut i = 0;
+    while i < bytes.len() {
+        if bytes[i] == b'@' {
+            let mut j = i + 1;
+            while j < bytes.len() && bytes[j].is_ascii_alphabetic() && (j - (i + 1)) < 6 {
+                j += 1;
+            }
+            if j > i + 1
+                && j < bytes.len()
+                && matches!(bytes[j], b'1'..=b'5')
+                && (j + 1 == bytes.len() || !bytes[j + 1].is_ascii_alphanumeric())
+            {
+                let py = raw[i + 1..=j].to_ascii_lowercase();
+                out.push_str("<|phoneme_start|>");
+                out.push_str(&py);
+                out.push_str("<|phoneme_end|>");
+                i = j + 1;
+                continue;
+            }
+        }
+        let ch = raw[i..].chars().next().unwrap();
+        out.push(ch);
+        i += ch.len_utf8();
+    }
+    out
+}
+
 pub struct FishVMicEngine {
     pub config: RwLock<AppConfig>,
     pub vmic: Arc<PipeWireVirtualMic>,
@@ -215,7 +245,8 @@ impl FishVMicEngine {
         interrupt_previous: bool,
         wait_drain: bool,
     ) -> Result<SpeechRecord> {
-        let clean = text.trim();
+        let expanded = expand_inline_phonemes(text.trim());
+        let clean = expanded.as_str();
         if clean.is_empty() {
             return Err(anyhow!("输入文本为空"));
         }

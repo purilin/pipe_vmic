@@ -18,7 +18,7 @@ use crate::wivrn::{inspect_wivrn_status, link_vmic_to_capture_node, set_default_
 
 #[derive(Parser)]
 #[command(
-    name = "fish-vmic",
+    name = "pipe-vmic",
     version,
     about = "Native libpipewire virtual microphone in Rust · Animated Web UI · Codex-style TUI · Fish Audio TTS/ASR · WiVRn"
 )]

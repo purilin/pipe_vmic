@@ -364,13 +364,21 @@ pub fn mask_secret(s: &str) -> String {
 
 pub fn config_path() -> PathBuf {
     let base = dirs::config_dir().unwrap_or_else(|| PathBuf::from("."));
-    base.join("fish-vmic").join("config.json")
+    base.join("pipe-vmic").join("config.json")
 }
 
 pub fn load_config() -> AppConfig {
-    let path = config_path();
+    let mut path = config_path();
     if !path.is_file() {
-        return AppConfig::default();
+        let legacy = dirs::config_dir()
+            .unwrap_or_else(|| PathBuf::from("."))
+            .join("fish-vmic")
+            .join("config.json");
+        if legacy.is_file() {
+            path = legacy;
+        } else {
+            return AppConfig::default();
+        }
     }
     fs::read_to_string(&path)
         .ok()

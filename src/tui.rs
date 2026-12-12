@@ -20,6 +20,8 @@ use crate::fish_api::VoiceModelInfo;
 
 const SLASH_COMMANDS: &[(&str, &str)] = &[
     ("/voice", "打开音色库弹窗（Space 免费耳机试听 · Enter 切换）"),
+    ("/p", "插入中文注音: /p hang2（也可在句中直接写 @hang2）"),
+    ("/tag", "插入语气标签: /tag laugh | whisper | sigh | excited | sad | calm"),
     ("/model", "快速切换 Fish Audio TTS 模型"),
     ("/preset", "切换已保存的角色预设"),
     ("/import", "导入 Fish Audio 网页链接或 ID: /import <URL|ID>"),
@@ -34,6 +36,33 @@ const SLASH_COMMANDS: &[(&str, &str)] = &[
     ("/clear", "清空对话记录"),
     ("/quit", "退出 TUI"),
 ];
+
+
+fn render_rich_spans(text: &str) -> Vec<Span<'static>> {
+    let expanded = crate::engine::expand_inline_phonemes(text);
+    let mut spans: Vec<Span<'static>> = Vec::new();
+    let mut rest = expanded.as_str();
+    while !rest.is_empty() {
+        if let Some(pos) = rest.find("<|phoneme_start|>") {
+            if pos > 0 {
+                spans.push(Span::raw(rest[..pos].to_string()));
+            }
+            let after_start = &rest[pos + "<|phoneme_start|>".len()..];
+            if let Some(end_pos) = after_start.find("<|phoneme_end|>") {
+                let py = after_start[..end_pos].trim();
+                spans.push(Span::styled(
+                    format!(" ‹{py}› "),
+                    Style::default().fg(Color::Yellow).add_modifier(Modifier::BOLD),
+                ));
+                rest = &after_start[end_pos + "<|phoneme_end|>".len()..];
+                continue;
+            }
+        }
+        spans.push(Span::raw(rest.to_string()));
+        break;
+    }
+    spans
+}
 
 const SPINNER: &[&str] = &["⠋", "⠙", "⠹", "⠸", "⠼", "⠴", "⠦", "⠧", "⠇", "⠏"];
 const WAVE_BARS: &[char] = &[' ', '▁', '▂', '▃', '▄', '▅', '▆', '▇', '█'];
@@ -68,7 +97,7 @@ impl TuiState {
         let cfg = engine.get_config();
         let mut logs = vec![
             Line::from(vec![
-                Span::styled("◆ fish-vmic ", Style::default().fg(Color::Cyan).add_modifier(Modifier::BOLD)),
+                Span::styled("◆ pipe-vmic ", Style::default().fg(Color::Cyan).add_modifier(Modifier::BOLD)),
                 Span::styled(
                     format!("v{}  ·  Rust + libpipewire · Codex 风格终端", env!("CARGO_PKG_VERSION")),
                     Style::default().fg(Color::DarkGray),
@@ -90,7 +119,7 @@ impl TuiState {
         ];
         if cfg.resolved_api_key().is_empty() {
             logs.push(Line::from(Span::styled(
-                "  ! 尚未配置 API Key，请运行 `fish-vmic config set api_key <KEY>` 或启动 Web UI 设置",
+                "  ! 尚未配置 API Key，请运行 `pipe-vmic config set api_key <KEY>` 或启动 Web UI 设置",
                 Style::default().fg(Color::Yellow),
             )));
         }
@@ -450,10 +479,11 @@ pub async fn run_tui(engine: Arc<FishVMicEngine>, enable_wivrn: bool) -> Result<
                             handle_slash(&raw, &engine, &mut state, &voice_tx);
                         } else {
                             state.sent_history.push(raw.clone());
-                            state.logs.push(Line::from(vec![
+                            let mut line_spans = vec![
                                 Span::styled("› ", Style::default().fg(Color::Cyan).add_modifier(Modifier::BOLD)),
-                                Span::raw(raw.clone()),
-                            ]));
+                            ];
+                            line_spans.extend(render_rich_spans(&raw));
+                            state.logs.push(Line::from(line_spans));
                             let eng = Arc::clone(&engine);
                             tokio::spawn(async move {
                                 if let Err(e) = eng.speak(&raw, "keyboard", false, false).await {
@@ -539,6 +569,26 @@ fn handle_slash(
 
     match cmd {
         "/voice" => open_voices_modal(engine, state, voice_tx),
+        "/p" => {
+            if arg.is_empty() {
+                state.logs.push(Line::from(Span::styled(
+                    "  用法: /p hang2（或在任意句子里直接写 银@hang2，发送时自动转为注音）",
+                    Style::default().fg(Color::Yellow),
+                )));
+            } else {
+                state.input = format!("<|phoneme_start|>{}<|phoneme_end|>", arg.to_ascii_lowercase());
+            }
+        }
+        "/tag" => {
+            if arg.is_empty() {
+                state.logs.push(Line::from(Span::styled(
+                    "  可用语气: laugh / whisper / sigh / excited / sad / calm（例: /tag laugh）",
+                    Style::default().fg(Color::Green),
+                )));
+            } else {
+                state.input = format!("[{}] ", arg.trim_matches(|c| c == '[' || c == ']'));
+            }
+        }
         "/model" => state.modal = ModalMode::Models { selected: 0 },
         "/preset" => state.modal = ModalMode::Presets { selected: 0 },
         "/rec" => toggle_ptt(engine, state),
@@ -682,7 +732,7 @@ fn draw_ui(f: &mut Frame, engine: &FishVMicEngine, state: &TuiState) {
         Color::Yellow
     };
     let mut header_spans = vec![
-        Span::styled(" ◆ fish-vmic ", Style::default().fg(Color::Cyan).add_modifier(Modifier::BOLD)),
+        Span::styled(" ◆ pipe-vmic ", Style::default().fg(Color::Cyan).add_modifier(Modifier::BOLD)),
         Span::styled("│ ", Style::default().fg(Color::DarkGray)),
         Span::styled(format!("{} · {} ", cfg.tts_model, cfg.reference_name), Style::default().fg(Color::White)),
         Span::styled("│ ", Style::default().fg(Color::DarkGray)),

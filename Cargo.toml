@@ -1,5 +1,5 @@
 [package]
-name = "fish-vmic"
+name = "pipe-vmic"
 version = "1.0.0"
 edition = "2021"
 description = "Native libpipewire virtual microphone in Rust with animated Web UI, Codex-style TUI, Fish Audio TTS/ASR, and WiVRn routing"
