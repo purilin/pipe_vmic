@@ -14,12 +14,16 @@ import {
   Plus,
   CornerDownLeft,
   Activity,
+  Smile,
+  Search,
 } from 'lucide-react';
 import { toast } from 'sonner';
 import { api } from '../api';
 import {
+  EMOTION_CATEGORY_LABELS,
   EMOTION_TAGS,
   TTS_MODELS,
+  type EmotionCategory,
   type AppConfig,
   type SpeechRecord,
   type TelemetryState,
@@ -60,9 +64,18 @@ const TONES = [
   { num: '5', mark: '·', label: '轻声' },
 ] as const;
 
-const EMOTION_LABEL_MAP: Record<string, string> = Object.fromEntries(
-  EMOTION_TAGS.map((e) => [e.tag, e.label])
-);
+const EMOTION_LABEL_MAP: Record<string, string> = (() => {
+  const m: Record<string, string> = {};
+  for (const e of EMOTION_TAGS) {
+    m[e.tag] = e.label;
+    if (e.aliases) {
+      for (const a of e.aliases) {
+        m[`[${a}]`] = e.label;
+      }
+    }
+  }
+  return m;
+})();
 
 const TOKEN_REGEX = /(<\|phoneme_start\|>.*?<\|phoneme_end\|>|@[a-zA-Z]{1,6}[1-5]\b|\[[a-zA-Z0-9_\- ]+\])/g;
 
@@ -365,6 +378,12 @@ export function SpeakView({
   const [pinyinInput, setPinyinInput] = useState('');
   const [selectedTone, setSelectedTone] = useState<string>('2');
 
+  // Full Fish Audio Emotion / Expression drawer (71 tags)
+  const [emotionOpen, setEmotionOpen] = useState(false);
+  const [emotionTab, setEmotionTab] = useState<'popular' | EmotionCategory>('popular');
+  const [emotionQuery, setEmotionQuery] = useState('');
+  const emotionSearchRef = useRef<HTMLInputElement | null>(null);
+
   const editorRef = useRef<HTMLDivElement | null>(null);
   const pinyinInputRef = useRef<HTMLInputElement | null>(null);
   const transcriptEndRef = useRef<HTMLDivElement | null>(null);
@@ -377,9 +396,10 @@ export function SpeakView({
 
   const slashOptions = useMemo<SlashOption[]>(() => {
     if (!activeSlash) return [];
-    const q = activeSlash.query;
+    const q = activeSlash.query.trim().toLowerCase();
     const opts: SlashOption[] = [];
 
+    // 1. Explicit pinyin with tone digit (e.g. /hang2) always goes first
     if (/^[a-z]{1,6}[1-5]$/.test(q)) {
       opts.push({
         id: `ph-exact-${q}`,
@@ -389,8 +409,54 @@ export function SpeakView({
         hint: `注音 ‹${q}›`,
         rawToken: `<|phoneme_start|>${q}<|phoneme_end|>`,
       });
-    } else if (/^[a-z]{1,6}$/.test(q)) {
-      const exactEmotion = EMOTION_TAGS.some((e) => e.tag.slice(1, -1) === q);
+    }
+
+    // 2. Fish Audio Emotions / Tones / Audio Effects ALWAYS outrank untoned pinyin (e.g. /l -> [laughing] first!)
+    const scoredEmotions: { score: number; opt: SlashOption }[] = [];
+    for (const item of EMOTION_TAGS) {
+      const name = item.tag.slice(1, -1).toLowerCase();
+      const aliases = item.aliases ?? [];
+      let score = 999;
+
+      if (!q) {
+        if (item.popular) score = 10;
+        else continue;
+      } else if (name === q || aliases.includes(q)) {
+        score = 0;
+      } else if (name.startsWith(q) || aliases.some((a) => a.startsWith(q))) {
+        score = item.popular ? 1 : 2;
+      } else if (item.label === q) {
+        score = 1;
+      } else if (item.label.includes(q)) {
+        score = item.popular ? 3 : 4;
+      } else if (name.includes(q) || aliases.some((a) => a.includes(q))) {
+        score = 5;
+      }
+
+      if (score < 999) {
+        scoredEmotions.push({
+          score,
+          opt: {
+            id: `emo-${name}`,
+            kind: 'emotion',
+            label: `${item.label} · ${EMOTION_CATEGORY_LABELS[item.category]}`,
+            chipLabel: item.label,
+            hint: item.tag,
+            rawToken: `${item.tag} `,
+          },
+        });
+      }
+    }
+    scoredEmotions.sort((a, b) => a.score - b.score || a.opt.hint.length - b.opt.hint.length);
+    for (const s of scoredEmotions.slice(0, 8)) {
+      opts.push(s.opt);
+    }
+
+    // 3. Untoned pinyin candidates (e.g. /hang -> hang1..hang4) appear AFTER matching emotions
+    if (/^[a-z]{1,6}$/.test(q)) {
+      const exactEmotion = EMOTION_TAGS.some(
+        (e) => e.tag.slice(1, -1).toLowerCase() === q || (e.aliases ?? []).includes(q)
+      );
       if (!exactEmotion) {
         for (const t of TONES.slice(0, 4)) {
           opts.push({
@@ -405,24 +471,11 @@ export function SpeakView({
       }
     }
 
-    for (const item of EMOTION_TAGS) {
-      const name = item.tag.slice(1, -1);
-      if (!q || name.startsWith(q) || item.label.includes(q)) {
-        opts.push({
-          id: `emo-${name}`,
-          kind: 'emotion',
-          label: item.label,
-          chipLabel: item.label,
-          hint: item.tag,
-          rawToken: `${item.tag} `,
-        });
-      }
-    }
-
-    if (opts.length < 8) {
+    // 4. Common polyphones fallback
+    if (opts.length < 10) {
       for (const poly of COMMON_POLYPHONES) {
         for (const r of poly.readings) {
-          if (!q || r.pinyin.startsWith(q)) {
+          if (!q || r.pinyin.startsWith(q) || poly.char === q) {
             if (!opts.some((o) => o.chipLabel === r.pinyin)) {
               opts.push({
                 id: `poly-${r.pinyin}`,
@@ -438,8 +491,24 @@ export function SpeakView({
       }
     }
 
-    return opts.slice(0, 8);
+    return opts.slice(0, 10);
   }, [activeSlash]);
+
+  const filteredDrawerEmotions = useMemo(() => {
+    const q = emotionQuery.trim().toLowerCase();
+    return EMOTION_TAGS.filter((item) => {
+      if (q) {
+        const name = item.tag.slice(1, -1).toLowerCase();
+        return (
+          name.includes(q) ||
+          item.label.includes(q) ||
+          (item.aliases ?? []).some((a) => a.includes(q))
+        );
+      }
+      if (emotionTab === 'popular') return Boolean(item.popular);
+      return item.category === emotionTab;
+    });
+  }, [emotionTab, emotionQuery]);
 
   useEffect(() => {
     setSlashIdx(0);
@@ -497,7 +566,7 @@ export function SpeakView({
     }
 
     const before = (textNode.textContent || '').slice(0, offset);
-    const match = before.match(/[\/／]([a-zA-Z0-9]*)$/);
+    const match = before.match(/[\/／]([a-zA-Z0-9\-\u4e00-\u9fa5]*)$/);
     if (!match) {
       setActiveSlash(null);
       return;
@@ -934,6 +1003,91 @@ export function SpeakView({
               )}
             </AnimatePresence>
 
+            {/* Upward Floating Full Fish Audio Emotion Drawer (71 Tags) */}
+            <AnimatePresence>
+              {emotionOpen && (
+                <motion.div
+                  initial={{ opacity: 0, y: 6 }}
+                  animate={{ opacity: 1, y: 0 }}
+                  exit={{ opacity: 0, y: 6 }}
+                  transition={SPRING_SNAPPY}
+                  className="absolute bottom-full left-0 right-0 z-20 mb-2 rounded-2xl border border-emerald-400/25 bg-[#121216]/98 p-3 shadow-2xl backdrop-blur-xl space-y-2.5"
+                >
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <div className="flex flex-wrap items-center gap-1">
+                      {(
+                        [
+                          { key: 'popular', label: '常用' },
+                          { key: 'basic', label: '基础情绪 (24)' },
+                          { key: 'advanced', label: '进阶情绪 (25)' },
+                          { key: 'tone', label: '语气 (6)' },
+                          { key: 'effect', label: '人声音效 (11)' },
+                          { key: 'special', label: '特效 (5)' },
+                        ] as { key: 'popular' | EmotionCategory; label: string }[]
+                      ).map((t) => (
+                        <button
+                          key={t.key}
+                          type="button"
+                          onClick={() => {
+                            setEmotionTab(t.key);
+                            setEmotionQuery('');
+                          }}
+                          className={cn(
+                            'rounded-lg px-2 py-1 text-[11px] font-medium transition-colors',
+                            emotionTab === t.key && !emotionQuery
+                              ? 'bg-emerald-400/20 text-emerald-200'
+                              : 'text-zinc-400 hover:bg-white/[0.06] hover:text-zinc-200'
+                          )}
+                        >
+                          {t.label}
+                        </button>
+                      ))}
+                    </div>
+                    <div className="relative w-44">
+                      <Search className="pointer-events-none absolute left-2.5 top-1/2 h-3 w-3 -translate-y-1/2 text-zinc-500" />
+                      <input
+                        ref={emotionSearchRef}
+                        type="text"
+                        value={emotionQuery}
+                        onChange={(e) => setEmotionQuery(e.target.value)}
+                        onKeyDown={(e) => {
+                          if (e.key === 'Escape') {
+                            setEmotionOpen(false);
+                            editorRef.current?.focus();
+                          }
+                        }}
+                        placeholder="搜索中/英文语气..."
+                        className="w-full rounded-lg border border-white/[0.08] bg-zinc-950 py-1 pl-7 pr-2 text-[11px] text-zinc-100 placeholder-zinc-600 outline-none focus:border-emerald-400/50"
+                      />
+                    </div>
+                  </div>
+
+                  <div className="flex max-h-44 flex-wrap gap-1.5 overflow-y-auto pr-1">
+                    {filteredDrawerEmotions.map((item) => (
+                      <button
+                        key={item.tag}
+                        type="button"
+                        onMouseDown={(e) => {
+                          e.preventDefault();
+                          insertChipAtRange('emotion', item.label, `${item.tag} `);
+                        }}
+                        title={item.tag}
+                        className="inline-flex items-center gap-1 rounded-lg border border-emerald-400/20 bg-emerald-400/[0.06] px-2 py-1 text-[11px] text-emerald-200 transition-colors hover:border-emerald-400/45 hover:bg-emerald-400/15"
+                      >
+                        <span>{item.label}</span>
+                        <span className="font-mono text-[9px] text-emerald-300/60">
+                          {item.tag.slice(1, -1)}
+                        </span>
+                      </button>
+                    ))}
+                    {filteredDrawerEmotions.length === 0 && (
+                      <span className="py-2 text-[11px] text-zinc-500">没有匹配的语气标签</span>
+                    )}
+                  </div>
+                </motion.div>
+              )}
+            </AnimatePresence>
+
             {/* Upward Floating Chinese Phoneme Drawer */}
             <AnimatePresence>
               {phonemeOpen && (
@@ -1168,6 +1322,29 @@ export function SpeakView({
                     VAD
                   </button>
 
+                  {/* Full Fish Audio Emotion Drawer Toggle */}
+                  <button
+                    type="button"
+                    title="全部 71 种 Fish Audio 情绪与语气标签（也可直接打 / 搜索）"
+                    onClick={() => {
+                      const next = !emotionOpen;
+                      setEmotionOpen(next);
+                      if (next) {
+                        setPhonemeOpen(false);
+                        requestAnimationFrame(() => emotionSearchRef.current?.focus());
+                      }
+                    }}
+                    className={cn(
+                      'inline-flex items-center gap-1 rounded-lg border px-2.5 py-1.5 text-[11px] font-medium transition-colors',
+                      emotionOpen
+                        ? 'border-emerald-400/50 bg-emerald-400/15 text-emerald-200'
+                        : 'border-emerald-400/20 bg-emerald-400/[0.05] text-emerald-300/90 hover:bg-emerald-400/15'
+                    )}
+                  >
+                    <Smile className="h-3.5 w-3.5" />
+                    语气
+                  </button>
+
                   {/* Chinese Phoneme Drawer Toggle */}
                   <button
                     type="button"
@@ -1175,7 +1352,10 @@ export function SpeakView({
                     onClick={() => {
                       const next = !phonemeOpen;
                       setPhonemeOpen(next);
-                      if (next) requestAnimationFrame(() => pinyinInputRef.current?.focus());
+                      if (next) {
+                        setEmotionOpen(false);
+                        requestAnimationFrame(() => pinyinInputRef.current?.focus());
+                      }
                     }}
                     className={cn(
                       'inline-flex items-center gap-1 rounded-lg border px-2.5 py-1.5 text-[11px] font-medium transition-colors',

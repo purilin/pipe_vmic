@@ -9,6 +9,7 @@ import {
   VolumeX,
   Wallet,
   Radio,
+  Cable,
 } from 'lucide-react';
 import { Toaster, toast } from 'sonner';
 import { api } from './api';
@@ -16,14 +17,16 @@ import type { AppConfig, SpeechRecord, TelemetryState } from './types';
 import { cn, SPRING_SNAPPY } from './components/ui';
 import { SpeakView } from './components/SpeakView';
 import { VoicesView } from './components/VoicesView';
+import { MixerView } from './components/MixerView';
 import { VrRoutingView } from './components/VrRoutingView';
 import { SettingsView } from './components/SettingsView';
 
-type TabKey = 'speak' | 'voices' | 'vr' | 'settings';
+type TabKey = 'speak' | 'voices' | 'mixer' | 'vr' | 'settings';
 
 const NAV_ITEMS: { key: TabKey; label: string; icon: React.ComponentType<{ className?: string }> }[] = [
   { key: 'speak', label: '对话', icon: MessageSquare },
   { key: 'voices', label: '音色库', icon: Library },
+  { key: 'mixer', label: '混音', icon: Cable },
   { key: 'vr', label: 'VR 路由', icon: Waypoints },
   { key: 'settings', label: '设置', icon: Settings },
 ];

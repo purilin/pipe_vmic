@@ -15,7 +15,7 @@ use tower_http::cors::CorsLayer;
 use crate::config::AppConfig;
 use crate::engine::{EngineEvent, FishVMicEngine};
 use crate::fish_api::VoiceModelInfo;
-use crate::wivrn::{link_vmic_to_capture_node, set_default_source};
+use crate::wivrn::{disconnect_all_mixer_links, inspect_mixer_status, link_vmic_to_capture_node, set_default_source, set_mixer_link};
 
 const INDEX_HTML: &str = include_str!("../web/dist/index.html");
 
@@ -60,6 +60,14 @@ struct LinkReq {
     capture_name: String,
 }
 
+#[derive(Deserialize)]
+struct MixerLinkReq {
+    node_id: u32,
+    #[serde(default)]
+    category: String,
+    connect: bool,
+}
+
 #[derive(Serialize)]
 struct ApiErr {
     error: String,
@@ -98,6 +106,9 @@ pub async fn run_web_server(engine: Arc<FishVMicEngine>, port: u16, open_browser
         .route("/api/wivrn/toggle", post(post_wivrn_toggle))
         .route("/api/wivrn/default-mic", post(post_default_mic))
         .route("/api/wivrn/link", post(post_wivrn_link))
+        .route("/api/mixer/status", get(get_mixer_status))
+        .route("/api/mixer/link", post(post_mixer_link))
+        .route("/api/mixer/disconnect-all", post(post_mixer_disconnect_all))
         .layer(CorsLayer::permissive())
         .with_state(engine);
 
@@ -392,4 +403,29 @@ async fn post_wivrn_link(
     let nname = engine.get_config().node_name;
     let (ok, msg) = link_vmic_to_capture_node(&nname, &req.capture_name);
     Json(serde_json::json!({ "ok": ok, "message": msg }))
+}
+
+async fn get_mixer_status(State(engine): State<Arc<FishVMicEngine>>) -> Json<serde_json::Value> {
+    let nname = engine.get_config().node_name;
+    let st = inspect_mixer_status(&nname);
+    Json(serde_json::json!(st))
+}
+
+async fn post_mixer_link(
+    State(engine): State<Arc<FishVMicEngine>>,
+    Json(req): Json<MixerLinkReq>,
+) -> Json<serde_json::Value> {
+    let nname = engine.get_config().node_name;
+    let (ok, msg) = set_mixer_link(&nname, req.node_id, &req.category, req.connect);
+    let st = inspect_mixer_status(&nname);
+    Json(serde_json::json!({ "ok": ok, "message": msg, "status": st }))
+}
+
+async fn post_mixer_disconnect_all(
+    State(engine): State<Arc<FishVMicEngine>>,
+) -> Json<serde_json::Value> {
+    let nname = engine.get_config().node_name;
+    let (ok, msg) = disconnect_all_mixer_links(&nname);
+    let st = inspect_mixer_status(&nname);
+    Json(serde_json::json!({ "ok": ok, "message": msg, "status": st }))
 }

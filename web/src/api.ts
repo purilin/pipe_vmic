@@ -1,4 +1,11 @@
-import type { AppConfig, ConfigEnvelope, SpeechRecord, VoiceModelInfo, WiVRnStatus } from './types';
+import type {
+  AppConfig,
+  ConfigEnvelope,
+  MixerStatus,
+  SpeechRecord,
+  VoiceModelInfo,
+  WiVRnStatus,
+} from './types';
 
 async function request<T>(url: string, init?: RequestInit): Promise<T> {
   const res = await fetch(url, {
@@ -78,5 +85,16 @@ export const api = {
     request<{ ok: boolean; message: string }>('/api/wivrn/link', {
       method: 'POST',
       body: JSON.stringify({ capture_name }),
+    }),
+
+  getMixerStatus: () => request<MixerStatus>('/api/mixer/status'),
+  setMixerLink: (node_id: number, category: string, connect: boolean) =>
+    request<{ ok: boolean; message: string; status: MixerStatus }>('/api/mixer/link', {
+      method: 'POST',
+      body: JSON.stringify({ node_id, category, connect }),
+    }),
+  disconnectAllMixer: () =>
+    request<{ ok: boolean; message: string; status: MixerStatus }>('/api/mixer/disconnect-all', {
+      method: 'POST',
     }),
 };
