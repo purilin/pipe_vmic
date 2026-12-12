@@ -21,12 +21,19 @@
 /* 20 seconds of mono 16kHz capture audio */
 #define CAPTURE_RING_CAPACITY (16000 * 20)
 #define MAX_LINK_PORTS 4
+#define MAX_PENDING_PORTS 128
 
 typedef struct {
     uint32_t port_id;
     char channel[16];
     int linked;
 } tracked_port_t;
+
+typedef struct {
+    uint32_t node_id;
+    uint32_t port_id;
+    char channel[16];
+} pending_port_t;
 
 typedef struct {
     int16_t *data;
@@ -158,10 +165,16 @@ struct pw_vmic_ctx {
     struct pw_thread_loop *loop;
     struct pw_context *context;
     struct pw_core *core;
+    struct spa_hook core_listener;
+    int core_listener_added;
+    int sync_seq;
+    int sync_done;
 
-    /* Registry for discovering virtual mic input ports & feeder output ports */
+    /* Registry for discovering virtual mic node/input ports & feeder output ports */
     struct pw_registry *registry;
     struct spa_hook registry_listener;
+    pending_port_t pending_in_ports[MAX_PENDING_PORTS];
+    size_t num_pending_in_ports;
 
     /* Derived node name prefix (prevents multi-instance name collisions) */
     char node_name[128];
@@ -249,8 +262,8 @@ static void try_create_feeder_links_locked(pw_vmic_ctx_t *ctx) {
                 break;
             }
         }
-        /* Fallback: match by unlinked port index if channel labels were omitted */
-        if (match_idx < 0 && ctx->num_vmic_in_ports == ctx->num_feeder_out_ports) {
+        /* Fallback: match by first unlinked input port if channel labels differ or were omitted */
+        if (match_idx < 0) {
             for (size_t j = 0; j < ctx->num_vmic_in_ports; j++) {
                 if (!ctx->vmic_in_ports[j].linked) {
                     match_idx = (int)j;
@@ -311,6 +324,19 @@ static void record_port_channel(tracked_port_t *dst, const struct spa_dict *prop
     }
 }
 
+static void on_core_done(void *userdata, uint32_t id, int seq) {
+    pw_vmic_ctx_t *ctx = (pw_vmic_ctx_t *)userdata;
+    if (id == PW_ID_CORE && seq == ctx->sync_seq) {
+        ctx->sync_done = 1;
+        pw_thread_loop_signal(ctx->loop, false);
+    }
+}
+
+static const struct pw_core_events core_events = {
+    PW_VERSION_CORE_EVENTS,
+    .done = on_core_done,
+};
+
 static void on_registry_global(
     void *userdata,
     uint32_t id,
@@ -322,7 +348,46 @@ static void on_registry_global(
     (void)permissions;
     (void)version;
     pw_vmic_ctx_t *ctx = (pw_vmic_ctx_t *)userdata;
-    if (!type || !props || strcmp(type, PW_TYPE_INTERFACE_Port) != 0) {
+    if (!type || !props) {
+        return;
+    }
+
+    /* Detect an already-existing lingering virtual mic node so service restarts
+     * seamlessly reattach without dropping apps connected to the mic. */
+    if (strcmp(type, PW_TYPE_INTERFACE_Node) == 0) {
+        if (atomic_load(&ctx->vmic_node_id) == 0) {
+            const char *nname = spa_dict_lookup(props, PW_KEY_NODE_NAME);
+            const char *mclass = spa_dict_lookup(props, PW_KEY_MEDIA_CLASS);
+            if (nname && strcmp(nname, ctx->node_name) == 0 &&
+                mclass && strcmp(mclass, "Audio/Source/Virtual") == 0) {
+                atomic_store(&ctx->vmic_node_id, id);
+                for (size_t k = 0; k < ctx->num_pending_in_ports; k++) {
+                    if (ctx->pending_in_ports[k].node_id == id &&
+                        ctx->num_vmic_in_ports < MAX_LINK_PORTS) {
+                        int dup = 0;
+                        for (size_t m = 0; m < ctx->num_vmic_in_ports; m++) {
+                            if (ctx->vmic_in_ports[m].port_id == ctx->pending_in_ports[k].port_id) {
+                                dup = 1;
+                                break;
+                            }
+                        }
+                        if (!dup) {
+                            tracked_port_t *p = &ctx->vmic_in_ports[ctx->num_vmic_in_ports++];
+                            p->port_id = ctx->pending_in_ports[k].port_id;
+                            p->linked = 0;
+                            snprintf(p->channel, sizeof(p->channel), "%s", ctx->pending_in_ports[k].channel);
+                        }
+                    }
+                }
+                ctx->num_pending_in_ports = 0;
+                try_create_feeder_links_locked(ctx);
+                pw_thread_loop_signal(ctx->loop, false);
+            }
+        }
+        return;
+    }
+
+    if (strcmp(type, PW_TYPE_INTERFACE_Port) != 0) {
         return;
     }
 
@@ -341,6 +406,19 @@ static void on_registry_global(
             feeder_nid = sid;
             atomic_store(&ctx->feeder_node_id, sid);
         }
+    }
+
+    if (vmic_nid == 0 && !ctx->sync_done && strcmp(dir, "in") == 0) {
+        if (ctx->num_pending_in_ports < MAX_PENDING_PORTS) {
+            pending_port_t *pp = &ctx->pending_in_ports[ctx->num_pending_in_ports++];
+            pp->node_id = port_node_id;
+            pp->port_id = id;
+            tracked_port_t tmp;
+            memset(&tmp, 0, sizeof(tmp));
+            record_port_channel(&tmp, props);
+            snprintf(pp->channel, sizeof(pp->channel), "%s", tmp.channel);
+        }
+        return;
     }
 
     if (vmic_nid != 0 && port_node_id == vmic_nid && strcmp(dir, "in") == 0) {
@@ -697,7 +775,11 @@ pw_vmic_ctx_t *pw_vmic_create(
         goto fail;
     }
 
-    /* Subscribe to PipeWire registry BEFORE creating nodes so we capture all ports */
+    pw_core_add_listener(ctx->core, &ctx->core_listener, &core_events, ctx);
+    ctx->core_listener_added = 1;
+
+    /* Subscribe to PipeWire registry BEFORE creating nodes so we capture existing
+     * lingering virtual mic nodes and all ports. */
     ctx->registry = pw_core_get_registry(ctx->core, PW_VERSION_REGISTRY, 0);
     if (!ctx->registry) {
         pw_thread_loop_unlock(ctx->loop);
@@ -705,49 +787,63 @@ pw_vmic_ctx_t *pw_vmic_create(
     }
     pw_registry_add_listener(ctx->registry, &ctx->registry_listener, &registry_events, ctx);
 
+    /* Roundtrip sync to discover any existing persistent virtual mic node */
+    ctx->sync_done = 0;
+    ctx->sync_seq = pw_core_sync(ctx->core, PW_ID_CORE, 0);
+    while (!ctx->sync_done) {
+        if (pw_thread_loop_timed_wait(ctx->loop, 2) != 0) {
+            break;
+        }
+    }
+    ctx->num_pending_in_ports = 0;
+
     const char *apos = (ctx->channels == 1) ? "[ MONO ]" : "[ FL FR ]";
 
     /*
-     * Stage 1: Create server-side PipeWire virtual mic adapter node via
-     * `support.null-audio-sink` + `media.class = Audio/Source/Virtual`.
+     * Stage 1: Reuse an existing lingering virtual mic node if already present
+     * in PipeWire (survives NixOS/Home Manager rebuilds & service restarts without
+     * disconnecting active apps like VRChat/Discord/OBS). Otherwise create one
+     * with `object.linger = true`.
      */
-    struct pw_properties *node_props = pw_properties_new(
-        "factory.name", "support.null-audio-sink",
-        PW_KEY_NODE_NAME, ctx->node_name,
-        PW_KEY_NODE_DESCRIPTION, ndesc,
-        PW_KEY_NODE_NICK, ndesc,
-        PW_KEY_MEDIA_CLASS, "Audio/Source/Virtual",
-        "audio.position", apos,
-        "monitor.channel-volumes", "true",
-        "monitor.passthrough", "true",
-        "object.linger", "false",
-        NULL
-    );
-
-    ctx->vmic_node_proxy = (struct pw_proxy *)pw_core_create_object(
-        ctx->core,
-        "adapter",
-        PW_TYPE_INTERFACE_Node,
-        PW_VERSION_NODE,
-        &node_props->dict,
-        0
-    );
-    pw_properties_free(node_props);
-
-    if (!ctx->vmic_node_proxy) {
-        pw_thread_loop_unlock(ctx->loop);
-        goto fail;
-    }
-
-    pw_proxy_add_listener(
-        ctx->vmic_node_proxy,
-        &ctx->vmic_node_listener,
-        &vmic_node_proxy_events,
-        ctx
-    );
-
     if (atomic_load(&ctx->vmic_node_id) == 0) {
-        pw_thread_loop_timed_wait(ctx->loop, 1);
+        struct pw_properties *node_props = pw_properties_new(
+            "factory.name", "support.null-audio-sink",
+            PW_KEY_NODE_NAME, ctx->node_name,
+            PW_KEY_NODE_DESCRIPTION, ndesc,
+            PW_KEY_NODE_NICK, ndesc,
+            PW_KEY_MEDIA_CLASS, "Audio/Source/Virtual",
+            "audio.position", apos,
+            "monitor.channel-volumes", "true",
+            "monitor.passthrough", "true",
+            "object.linger", "true",
+            NULL
+        );
+
+        ctx->vmic_node_proxy = (struct pw_proxy *)pw_core_create_object(
+            ctx->core,
+            "adapter",
+            PW_TYPE_INTERFACE_Node,
+            PW_VERSION_NODE,
+            &node_props->dict,
+            0
+        );
+        pw_properties_free(node_props);
+
+        if (!ctx->vmic_node_proxy) {
+            pw_thread_loop_unlock(ctx->loop);
+            goto fail;
+        }
+
+        pw_proxy_add_listener(
+            ctx->vmic_node_proxy,
+            &ctx->vmic_node_listener,
+            &vmic_node_proxy_events,
+            ctx
+        );
+
+        if (atomic_load(&ctx->vmic_node_id) == 0) {
+            pw_thread_loop_timed_wait(ctx->loop, 1);
+        }
     }
 
     /*
@@ -864,6 +960,10 @@ void pw_vmic_destroy(pw_vmic_ctx_t *ctx) {
             ctx->registry = NULL;
         }
         if (ctx->core) {
+            if (ctx->core_listener_added) {
+                spa_hook_remove(&ctx->core_listener);
+                ctx->core_listener_added = 0;
+            }
             pw_core_disconnect(ctx->core);
             ctx->core = NULL;
         }
