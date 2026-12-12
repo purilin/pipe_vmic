@@ -1,4 +1,4 @@
-import React, { useRef, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { motion, AnimatePresence } from 'framer-motion';
 import {
   Mic,
@@ -11,6 +11,9 @@ import {
   Headphones,
   Clock,
   Sliders,
+  Languages,
+  Plus,
+  X,
 } from 'lucide-react';
 import { toast } from 'sonner';
 import { api } from '../api';
@@ -40,6 +43,91 @@ interface SpeakViewProps {
   onSaveConfig: (next: AppConfig, silent?: boolean) => Promise<void>;
 }
 
+const COMMON_POLYPHONES: { char: string; readings: { pinyin: string; hint: string }[] }[] = [
+  { char: '行', readings: [{ pinyin: 'hang2', hint: '银行' }, { pinyin: 'xing2', hint: '行走' }] },
+  { char: '乐', readings: [{ pinyin: 'yue4', hint: '音乐' }, { pinyin: 'le4', hint: '快乐' }] },
+  { char: '重', readings: [{ pinyin: 'chong2', hint: '重新' }, { pinyin: 'zhong4', hint: '重要' }] },
+  { char: '长', readings: [{ pinyin: 'chang2', hint: '长短' }, { pinyin: 'zhang3', hint: '成长' }] },
+  { char: '还', readings: [{ pinyin: 'hai2', hint: '还有' }, { pinyin: 'huan2', hint: '归还' }] },
+  { char: '觉', readings: [{ pinyin: 'jue2', hint: '觉得' }, { pinyin: 'jiao4', hint: '睡觉' }] },
+  { char: '调', readings: [{ pinyin: 'tiao2', hint: '调整' }, { pinyin: 'diao4', hint: '声调' }] },
+  { char: '数', readings: [{ pinyin: 'shu4', hint: '数字' }, { pinyin: 'shu3', hint: '数数' }] },
+];
+
+const TONES = [
+  { num: '1', mark: 'ˉ', label: '一声' },
+  { num: '2', mark: 'ˊ', label: '二声' },
+  { num: '3', mark: 'ˇ', label: '三声' },
+  { num: '4', mark: 'ˋ', label: '四声' },
+  { num: '5', mark: '·', label: '轻声' },
+] as const;
+
+const TOKEN_REGEX = /(<\|phoneme_start\|>.*?<\|phoneme_end\|>|\[[a-zA-Z0-9_\- ]+\])/g;
+
+function hasSpecialTokens(raw: string): boolean {
+  return raw.includes('<|phoneme_start|>') || /\[[a-zA-Z0-9_\- ]+\]/.test(raw);
+}
+
+/**
+ * Renders raw Fish Audio markup cleanly:
+ * `<|phoneme_start|>hang2<|phoneme_end|>` -> sleek inline phonetic badge `hang2`
+ * `[laugh]` -> subtle emotion tag chip
+ */
+function RichSpeechText({
+  text,
+  onRemovePhoneme,
+}: {
+  text: string;
+  onRemovePhoneme?: (token: string, occurrenceIdx: number) => void;
+}) {
+  const parts = text.split(TOKEN_REGEX);
+  let phonemeIdx = 0;
+
+  return (
+    <span className="inline leading-relaxed break-words">
+      {parts.map((part, i) => {
+        if (!part) return null;
+        if (part.startsWith('<|phoneme_start|>') && part.endsWith('<|phoneme_end|>')) {
+          const inner = part.slice('<|phoneme_start|>'.length, -'<|phoneme_end|>'.length).trim();
+          const currentIdx = phonemeIdx++;
+          return (
+            <span
+              key={i}
+              className="mx-0.5 inline-flex items-center gap-1 rounded-md border border-amber-400/30 bg-amber-400/10 px-1.5 py-0.5 align-baseline font-mono text-[11px] font-medium text-amber-200"
+            >
+              <span>{inner}</span>
+              {onRemovePhoneme && (
+                <button
+                  type="button"
+                  title="移除此注音"
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    onRemovePhoneme(part, currentIdx);
+                  }}
+                  className="text-amber-300/60 hover:text-amber-100"
+                >
+                  <X className="h-2.5 w-2.5" />
+                </button>
+              )}
+            </span>
+          );
+        }
+        if (part.startsWith('[') && part.endsWith(']')) {
+          return (
+            <span
+              key={i}
+              className="mx-0.5 inline-flex items-center rounded-md border border-emerald-400/25 bg-emerald-400/10 px-1.5 py-0.5 align-baseline font-mono text-[10px] text-emerald-300"
+            >
+              {part.slice(1, -1)}
+            </span>
+          );
+        }
+        return <React.Fragment key={i}>{part}</React.Fragment>;
+      })}
+    </span>
+  );
+}
+
 export function SpeakView({
   config,
   telemetry,
@@ -50,7 +138,62 @@ export function SpeakView({
   const [text, setText] = useState('');
   const [sending, setSending] = useState(false);
   const [pttBusy, setPttBusy] = useState(false);
+
+  // Phoneme popover state
+  const [phonemeOpen, setPhonemeOpen] = useState(false);
+  const [pinyinInput, setPinyinInput] = useState('');
+  const [selectedTone, setSelectedTone] = useState<string>('2');
+
   const textareaRef = useRef<HTMLTextAreaElement | null>(null);
+  const pinyinInputRef = useRef<HTMLInputElement | null>(null);
+
+  // ChatGPT-style global type-to-focus: typing anywhere on the Speak page
+  // immediately routes keystrokes, IME composition, and paste into the composer.
+  useEffect(() => {
+    textareaRef.current?.focus();
+
+    const onKeyDown = (e: KeyboardEvent) => {
+      const el = textareaRef.current;
+      if (!el) return;
+
+      const active = document.activeElement as HTMLElement | null;
+      if (active === el) return;
+      if (
+        active &&
+        (active.tagName === 'INPUT' ||
+          active.tagName === 'TEXTAREA' ||
+          active.tagName === 'SELECT' ||
+          active.isContentEditable)
+      ) {
+        return;
+      }
+
+      // Allow Ctrl/Cmd+V paste straight into the composer when nothing is focused
+      const isPaste = (e.ctrlKey || e.metaKey) && !e.altKey && e.key.toLowerCase() === 'v';
+      if (isPaste) {
+        el.focus();
+        return;
+      }
+
+      if (e.ctrlKey || e.metaKey || e.altKey) return;
+
+      // Avoid hijacking Space/Enter when a button is explicitly focused
+      if (active?.tagName === 'BUTTON' && (e.key === ' ' || e.key === 'Enter')) {
+        return;
+      }
+
+      const isPrintable = e.key.length === 1;
+      const isIme = e.key === 'Process' || e.isComposing;
+      const isBackspace = e.key === 'Backspace';
+
+      if (isPrintable || isIme || isBackspace) {
+        el.focus();
+      }
+    };
+
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, []);
 
   const handleSend = async (interrupt = false, overrideText?: string) => {
     const content = (overrideText ?? text).trim();
@@ -66,21 +209,47 @@ export function SpeakView({
     }
   };
 
-  const insertTag = (tag: string) => {
+  const insertAtCursor = (snippet: string) => {
     const el = textareaRef.current;
     if (!el) {
-      setText((prev) => `${prev}${prev ? ' ' : ''}${tag} `);
+      setText((prev) => `${prev}${snippet}`);
       return;
     }
     const start = el.selectionStart ?? text.length;
     const end = el.selectionEnd ?? text.length;
-    const next = `${text.slice(0, start)}${tag} ${text.slice(end)}`;
+    const next = `${text.slice(0, start)}${snippet}${text.slice(end)}`;
     setText(next);
     requestAnimationFrame(() => {
       el.focus();
-      const pos = start + tag.length + 1;
+      const pos = start + snippet.length;
       el.setSelectionRange(pos, pos);
     });
+  };
+
+  const insertTag = (tag: string) => {
+    insertAtCursor(`${tag} `);
+  };
+
+  const insertPhoneme = (rawPinyin?: string) => {
+    const cleaned = (rawPinyin ?? pinyinInput).trim().toLowerCase();
+    if (!cleaned) return;
+    // If user didn't already end with a tone digit 1-5, append selectedTone
+    const finalPhoneme = /[1-5]$/.test(cleaned) ? cleaned : `${cleaned}${selectedTone}`;
+    insertAtCursor(`<|phoneme_start|>${finalPhoneme}<|phoneme_end|>`);
+    if (!rawPinyin) {
+      setPinyinInput('');
+    }
+  };
+
+  const removePhonemeOccurrence = (token: string, targetIdx: number) => {
+    let seen = 0;
+    const next = text.replace(/<\|phoneme_start\|>.*?<\|phoneme_end\|>/g, (match) => {
+      if (seen++ === targetIdx && match === token) {
+        return '';
+      }
+      return match;
+    });
+    setText(next);
   };
 
   const applyPreset = async (preset: VoicePreset) => {
@@ -196,13 +365,55 @@ export function SpeakView({
                   handleSend(e.ctrlKey || e.metaKey);
                 }
               }}
-              placeholder="输入要说的话，Enter 发送到虚拟麦克风 · Ctrl+Enter 打断并插播 · Shift+Enter 换行"
+              placeholder="直接打字即可输入，Enter 发送到虚拟麦 · Ctrl+Enter 打断并插播 · Shift+Enter 换行"
               className="w-full resize-none bg-transparent text-[15px] leading-relaxed text-zinc-100 placeholder-zinc-600 outline-none"
             />
 
-            {/* Emotion Tags */}
-            <div className="mt-2 flex flex-wrap items-center gap-1.5">
-              <span className="mr-1 text-[11px] text-zinc-500">语气标签</span>
+            {/* Clean Rendered Preview Strip (hides raw <|phoneme_start|> tags!) */}
+            <AnimatePresence>
+              {hasSpecialTokens(text) && (
+                <motion.div
+                  initial={{ opacity: 0, height: 0 }}
+                  animate={{ opacity: 1, height: 'auto' }}
+                  exit={{ opacity: 0, height: 0 }}
+                  transition={SPRING_SNAPPY}
+                  className="overflow-hidden"
+                >
+                  <div className="mt-2 rounded-xl border border-white/[0.06] bg-zinc-950/75 px-3 py-2 text-xs text-zinc-200">
+                    <span className="mr-2 font-mono text-[10px] uppercase tracking-wider text-zinc-500">
+                      预览
+                    </span>
+                    <RichSpeechText text={text} onRemovePhoneme={removePhonemeOccurrence} />
+                  </div>
+                </motion.div>
+              )}
+            </AnimatePresence>
+
+            {/* Emotion Tags + Chinese Phoneme Trigger */}
+            <div className="mt-3 flex flex-wrap items-center gap-1.5">
+              <motion.button
+                whileTap={{ scale: 0.95 }}
+                type="button"
+                onClick={() => {
+                  const next = !phonemeOpen;
+                  setPhonemeOpen(next);
+                  if (next) {
+                    requestAnimationFrame(() => pinyinInputRef.current?.focus());
+                  }
+                }}
+                className={cn(
+                  'inline-flex items-center gap-1 rounded-md border px-2 py-0.5 text-[11px] font-medium transition-colors',
+                  phonemeOpen
+                    ? 'border-amber-400/50 bg-amber-400/15 text-amber-200'
+                    : 'border-amber-400/25 bg-amber-400/[0.06] text-amber-300/90 hover:border-amber-400/45 hover:bg-amber-400/15'
+                )}
+              >
+                <Languages className="h-3 w-3" />
+                中文注音
+              </motion.button>
+
+              <span className="mx-0.5 h-3 w-px bg-white/10" />
+
               {EMOTION_TAGS.map((item) => (
                 <motion.button
                   key={item.tag}
@@ -211,10 +422,104 @@ export function SpeakView({
                   onClick={() => insertTag(item.tag)}
                   className="rounded-md border border-white/[0.07] bg-white/[0.03] px-2 py-0.5 text-[11px] text-zinc-400 transition-colors hover:border-white/15 hover:bg-white/[0.08] hover:text-zinc-100"
                 >
-                  <span className="font-mono text-zinc-500">{item.tag}</span> {item.label}
+                  {item.label}
                 </motion.button>
               ))}
             </div>
+
+            {/* Animated Chinese Phoneme Builder Drawer */}
+            <AnimatePresence>
+              {phonemeOpen && (
+                <motion.div
+                  initial={{ opacity: 0, height: 0, y: -4 }}
+                  animate={{ opacity: 1, height: 'auto', y: 0 }}
+                  exit={{ opacity: 0, height: 0, y: -4 }}
+                  transition={SPRING_SNAPPY}
+                  className="overflow-hidden"
+                >
+                  <div className="mt-2.5 rounded-xl border border-amber-400/20 bg-zinc-950/90 p-3 space-y-2.5">
+                    <div className="flex flex-wrap items-center gap-2">
+                      <input
+                        ref={pinyinInputRef}
+                        type="text"
+                        value={pinyinInput}
+                        onChange={(e) => setPinyinInput(e.target.value)}
+                        onKeyDown={(e) => {
+                          if (e.key === 'Enter') {
+                            e.preventDefault();
+                            insertPhoneme();
+                          } else if (e.key === 'Escape') {
+                            setPhonemeOpen(false);
+                            textareaRef.current?.focus();
+                          }
+                        }}
+                        placeholder="输入拼音，如 hang 或 hang2（回车插入）"
+                        className="min-w-[170px] flex-1 rounded-lg border border-white/[0.09] bg-[#111114] px-2.5 py-1.5 font-mono text-xs text-zinc-100 placeholder-zinc-600 outline-none focus:border-amber-400/50"
+                      />
+
+                      {/* 5 Tone Selector Pills */}
+                      <div className="inline-flex items-center gap-0.5 rounded-lg border border-white/[0.07] bg-[#111114] p-0.5">
+                        {TONES.map((t) => {
+                          const active = selectedTone === t.num;
+                          return (
+                            <button
+                              key={t.num}
+                              type="button"
+                              title={t.label}
+                              onClick={() => setSelectedTone(t.num)}
+                              className={cn(
+                                'rounded-md px-2 py-1 font-mono text-[11px] transition-colors',
+                                active
+                                  ? 'bg-amber-400/20 font-semibold text-amber-200'
+                                  : 'text-zinc-500 hover:text-zinc-200'
+                              )}
+                            >
+                              {t.num}
+                              <span className="ml-0.5 text-[10px] opacity-75">{t.mark}</span>
+                            </button>
+                          );
+                        })}
+                      </div>
+
+                      <motion.button
+                        whileTap={{ scale: 0.95 }}
+                        type="button"
+                        disabled={!pinyinInput.trim()}
+                        onClick={() => insertPhoneme()}
+                        className="inline-flex items-center gap-1 rounded-lg bg-amber-400/90 px-3 py-1.5 text-xs font-semibold text-zinc-950 hover:bg-amber-300 disabled:opacity-35"
+                      >
+                        <Plus className="h-3.5 w-3.5" />
+                        插入
+                      </motion.button>
+                    </div>
+
+                    {/* Common Polyphone Quick-Picks */}
+                    <div className="flex flex-wrap items-center gap-1.5 pt-0.5">
+                      <span className="text-[10px] text-zinc-500">常用多音字</span>
+                      {COMMON_POLYPHONES.map((item) => (
+                        <div
+                          key={item.char}
+                          className="inline-flex items-center rounded-lg border border-white/[0.07] bg-white/[0.02] p-0.5 text-[11px]"
+                        >
+                          <span className="px-1.5 font-medium text-zinc-300">{item.char}</span>
+                          {item.readings.map((r) => (
+                            <button
+                              key={r.pinyin}
+                              type="button"
+                              title={`插入 ${r.pinyin} (${r.hint})`}
+                              onClick={() => insertPhoneme(r.pinyin)}
+                              className="rounded px-1.5 py-0.5 font-mono text-[10px] text-amber-300/80 transition-colors hover:bg-amber-400/15 hover:text-amber-200"
+                            >
+                              {r.pinyin}
+                            </button>
+                          ))}
+                        </div>
+                      ))}
+                    </div>
+                  </div>
+                </motion.div>
+              )}
+            </AnimatePresence>
 
             {/* Action Footer */}
             <div className="mt-4 flex flex-wrap items-center justify-between gap-2 border-t border-white/[0.06] pt-3.5">
@@ -312,7 +617,7 @@ export function SpeakView({
                 onClick={() => handleSend(true, phrase)}
                 className="rounded-xl border border-white/[0.07] bg-white/[0.03] px-3 py-1.5 text-left text-xs text-zinc-300 transition-colors hover:border-white/20 hover:bg-white/[0.08] hover:text-white"
               >
-                {phrase}
+                <RichSpeechText text={phrase} />
               </motion.button>
             ))}
           </div>
@@ -329,7 +634,7 @@ export function SpeakView({
           </div>
           {history.length === 0 ? (
             <div className="py-10 text-center text-xs text-zinc-600">
-              还没有播报记录，输入一句话试试吧。
+              还没有播报记录，直接打字试试吧。
             </div>
           ) : (
             <div className="max-h-72 space-y-2 overflow-y-auto pr-1">
@@ -346,7 +651,9 @@ export function SpeakView({
                     className="group flex cursor-pointer items-start justify-between gap-3 rounded-xl border border-white/[0.05] bg-zinc-950/60 px-3.5 py-2.5 transition-colors hover:border-white/15 hover:bg-zinc-900/70"
                   >
                     <div className="min-w-0 flex-1">
-                      <p className="text-sm text-zinc-200">{item.text}</p>
+                      <p className="text-sm text-zinc-200">
+                        <RichSpeechText text={item.text} />
+                      </p>
                       <div className="mt-1 flex flex-wrap items-center gap-2 font-mono text-[10px] text-zinc-500">
                         <span>{item.timestamp}</span>
                         <span>·</span>
