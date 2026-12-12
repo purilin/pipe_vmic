@@ -1,0 +1,394 @@
+use anyhow::Result;
+use axum::extract::ws::{Message, WebSocket, WebSocketUpgrade};
+use axum::extract::{Multipart, Path, Query, State};
+use axum::http::StatusCode;
+use axum::response::{Html, IntoResponse, Json};
+use axum::routing::{delete, get, post};
+use axum::Router;
+use futures_util::{SinkExt, StreamExt};
+use serde::{Deserialize, Serialize};
+use std::net::SocketAddr;
+use std::sync::Arc;
+use std::time::Duration;
+use tower_http::cors::CorsLayer;
+
+use crate::config::AppConfig;
+use crate::engine::{EngineEvent, FishVMicEngine};
+use crate::fish_api::VoiceModelInfo;
+use crate::wivrn::{link_vmic_to_capture_node, set_default_source};
+
+const INDEX_HTML: &str = include_str!("../web/dist/index.html");
+
+#[derive(Deserialize)]
+struct SpeakReq {
+    text: String,
+    #[serde(default = "default_kb")]
+    source: String,
+    #[serde(default)]
+    interrupt: bool,
+}
+fn default_kb() -> String { "keyboard".into() }
+
+#[derive(Deserialize)]
+struct ToggleReq {
+    enabled: bool,
+}
+
+#[derive(Deserialize)]
+struct ModelsQuery {
+    #[serde(default)]
+    title: String,
+    #[serde(default)]
+    self_only: bool,
+    #[serde(default)]
+    language: String,
+    #[serde(default = "default_sort")]
+    sort_by: String,
+    #[serde(default = "default_page")]
+    page: u32,
+}
+fn default_sort() -> String { "task_count".into() }
+fn default_page() -> u32 { 1 }
+
+#[derive(Deserialize)]
+struct ImportReq {
+    target: String,
+}
+
+#[derive(Deserialize)]
+struct LinkReq {
+    capture_name: String,
+}
+
+#[derive(Serialize)]
+struct ApiErr {
+    error: String,
+}
+
+fn err_resp(e: impl ToString) -> (StatusCode, Json<ApiErr>) {
+    (
+        StatusCode::BAD_REQUEST,
+        Json(ApiErr {
+            error: e.to_string(),
+        }),
+    )
+}
+
+pub async fn run_web_server(engine: Arc<FishVMicEngine>, port: u16, open_browser: bool) -> Result<()> {
+    let app = Router::new()
+        .route("/", get(serve_index))
+        .route("/ws", get(ws_handler))
+        .route("/api/config", get(get_config).post(post_config))
+        .route("/api/history", get(get_history))
+        .route("/api/speak", post(post_speak))
+        .route("/api/interrupt", post(post_interrupt))
+        .route("/api/test-mic", post(post_test_mic))
+        .route("/api/mute", post(post_mute))
+        .route("/api/ptt/start", post(post_ptt_start))
+        .route("/api/ptt/stop", post(post_ptt_stop))
+        .route("/api/vad", post(post_vad))
+        .route("/api/credit", get(get_credit))
+        .route("/api/models", get(get_models))
+        .route("/api/models/import", post(post_import_model))
+        .route("/api/models/preview", post(post_preview_model))
+        .route("/api/models/preview/stop", post(post_stop_preview))
+        .route("/api/models/clone", post(post_clone_model))
+        .route("/api/models/:id", delete(delete_model))
+        .route("/api/wivrn/status", get(get_wivrn_status))
+        .route("/api/wivrn/toggle", post(post_wivrn_toggle))
+        .route("/api/wivrn/default-mic", post(post_default_mic))
+        .route("/api/wivrn/link", post(post_wivrn_link))
+        .layer(CorsLayer::permissive())
+        .with_state(engine);
+
+    let addr = SocketAddr::from(([127, 0, 0, 1], port));
+    let url = format!("http://{addr}");
+    println!("◆ FishAudio PipeWire Virtual Mic Web UI 已启动: {url}");
+    println!("  按 Ctrl+C 退出服务并自动清理虚拟麦克风节点。");
+
+    if open_browser {
+        let u = url.clone();
+        std::thread::spawn(move || {
+            std::thread::sleep(Duration::from_millis(350));
+            let _ = std::process::Command::new("xdg-open").arg(&u).spawn();
+        });
+    }
+
+    let listener = tokio::net::TcpListener::bind(addr).await?;
+    axum::serve(listener, app).await?;
+    Ok(())
+}
+
+async fn serve_index() -> Html<&'static str> {
+    Html(INDEX_HTML)
+}
+
+async fn ws_handler(ws: WebSocketUpgrade, State(engine): State<Arc<FishVMicEngine>>) -> impl IntoResponse {
+    ws.on_upgrade(move |socket| handle_ws(socket, engine))
+}
+
+async fn handle_ws(socket: WebSocket, engine: Arc<FishVMicEngine>) {
+    let (mut sender, mut receiver) = socket.split();
+    let mut rx = engine.events.subscribe();
+
+    let mut ticker = tokio::time::interval(Duration::from_millis(33)); // ~30fps live telemetry
+    loop {
+        tokio::select! {
+            _ = ticker.tick() => {
+                let payload = serde_json::json!({
+                    "type": "meter",
+                    "out": engine.vmic.output_level(),
+                    "in": engine.vmic.capture_level(),
+                    "node_id": engine.vmic.node_id(),
+                    "state": engine.vmic.state(),
+                    "muted": engine.is_muted(),
+                    "ptt": engine.is_ptt_active(),
+                    "vad": engine.is_vad_active(),
+                    "wivrn": engine.is_wivrn_active(),
+                });
+                if sender.send(Message::Text(payload.to_string())).await.is_err() {
+                    break;
+                }
+            }
+            ev = rx.recv() => {
+                if let Ok(event) = ev {
+                    if let Ok(txt) = serde_json::to_string(&event) {
+                        if sender.send(Message::Text(txt)).await.is_err() {
+                            break;
+                        }
+                    }
+                }
+            }
+            msg = receiver.next() => {
+                match msg {
+                    Some(Ok(Message::Close(_))) | None => break,
+                    _ => {}
+                }
+            }
+        }
+    }
+}
+
+async fn get_config(State(engine): State<Arc<FishVMicEngine>>) -> Json<serde_json::Value> {
+    let cfg = engine.get_config();
+    let has_key = !cfg.resolved_api_key().is_empty();
+    Json(serde_json::json!({
+        "config": cfg,
+        "has_api_key": has_key,
+        "config_path": crate::config::config_path(),
+        "version": env!("CARGO_PKG_VERSION"),
+    }))
+}
+
+async fn post_config(
+    State(engine): State<Arc<FishVMicEngine>>,
+    Json(cfg): Json<AppConfig>,
+) -> Result<Json<serde_json::Value>, (StatusCode, Json<ApiErr>)> {
+    engine.update_config(cfg).map_err(err_resp)?;
+    Ok(Json(serde_json::json!({ "ok": true })))
+}
+
+async fn get_history(State(engine): State<Arc<FishVMicEngine>>) -> Json<serde_json::Value> {
+    let items = engine.history.read().unwrap().clone();
+    Json(serde_json::json!({ "items": items }))
+}
+
+async fn post_speak(
+    State(engine): State<Arc<FishVMicEngine>>,
+    Json(req): Json<SpeakReq>,
+) -> Result<Json<serde_json::Value>, (StatusCode, Json<ApiErr>)> {
+    let eng = Arc::clone(&engine);
+    tokio::spawn(async move {
+        if let Err(e) = eng.speak(&req.text, &req.source, req.interrupt, false).await {
+            let _ = eng.events.send(EngineEvent::Toast {
+                message: e.to_string(),
+                kind: "error".into(),
+            });
+        }
+    });
+    Ok(Json(serde_json::json!({ "ok": true })))
+}
+
+async fn post_interrupt(State(engine): State<Arc<FishVMicEngine>>) -> Json<serde_json::Value> {
+    engine.interrupt();
+    Json(serde_json::json!({ "ok": true }))
+}
+
+async fn post_test_mic(State(engine): State<Arc<FishVMicEngine>>) -> Json<serde_json::Value> {
+    engine.play_test_tone(0.7, false);
+    Json(serde_json::json!({ "ok": true }))
+}
+
+async fn post_mute(
+    State(engine): State<Arc<FishVMicEngine>>,
+    Json(req): Json<ToggleReq>,
+) -> Json<serde_json::Value> {
+    engine.set_muted(req.enabled);
+    Json(serde_json::json!({ "muted": req.enabled }))
+}
+
+async fn post_ptt_start(
+    State(engine): State<Arc<FishVMicEngine>>,
+) -> Result<Json<serde_json::Value>, (StatusCode, Json<ApiErr>)> {
+    if engine.start_ptt() {
+        Ok(Json(serde_json::json!({ "ok": true })))
+    } else {
+        Err(err_resp("无法打开 PipeWire 录音流，请检查麦克风设备"))
+    }
+}
+
+async fn post_ptt_stop(
+    State(engine): State<Arc<FishVMicEngine>>,
+) -> Result<Json<serde_json::Value>, (StatusCode, Json<ApiErr>)> {
+    let res = engine.stop_ptt_and_transcribe().await.map_err(err_resp)?;
+    Ok(Json(serde_json::json!({ "text": res.text, "duration_ms": res.duration_ms })))
+}
+
+async fn post_vad(
+    State(engine): State<Arc<FishVMicEngine>>,
+    Json(req): Json<ToggleReq>,
+) -> Result<Json<serde_json::Value>, (StatusCode, Json<ApiErr>)> {
+    if req.enabled {
+        if !engine.start_vad() {
+            return Err(err_resp("无法启动 VAD 录音流"));
+        }
+    } else {
+        engine.stop_vad();
+    }
+    Ok(Json(serde_json::json!({ "vad": engine.is_vad_active() })))
+}
+
+async fn get_credit(
+    State(engine): State<Arc<FishVMicEngine>>,
+) -> Result<Json<serde_json::Value>, (StatusCode, Json<ApiErr>)> {
+    let c = engine.make_client().get_api_credit().await.map_err(err_resp)?;
+    Ok(Json(serde_json::json!(c)))
+}
+
+async fn get_models(
+    State(engine): State<Arc<FishVMicEngine>>,
+    Query(q): Query<ModelsQuery>,
+) -> Result<Json<serde_json::Value>, (StatusCode, Json<ApiErr>)> {
+    let (total, items) = engine
+        .make_client()
+        .list_models(&q.title, q.self_only, &q.language, &q.sort_by, q.page, 24)
+        .await
+        .map_err(err_resp)?;
+    Ok(Json(serde_json::json!({ "total": total, "items": items })))
+}
+
+async fn post_import_model(
+    State(engine): State<Arc<FishVMicEngine>>,
+    Json(req): Json<ImportReq>,
+) -> Result<Json<VoiceModelInfo>, (StatusCode, Json<ApiErr>)> {
+    let m = engine.make_client().get_model(&req.target).await.map_err(err_resp)?;
+    Ok(Json(m))
+}
+
+async fn post_preview_model(
+    State(engine): State<Arc<FishVMicEngine>>,
+    Json(model): Json<VoiceModelInfo>,
+) -> Json<serde_json::Value> {
+    let eng = Arc::clone(&engine);
+    tokio::spawn(async move {
+        if let Err(e) = eng.preview_model(&model, false).await {
+            let _ = eng.events.send(EngineEvent::Toast {
+                message: format!("试听失败: {e}"),
+                kind: "error".into(),
+            });
+        }
+    });
+    Json(serde_json::json!({ "ok": true }))
+}
+
+async fn post_stop_preview(State(engine): State<Arc<FishVMicEngine>>) -> Json<serde_json::Value> {
+    engine.stop_preview();
+    Json(serde_json::json!({ "ok": true }))
+}
+
+async fn post_clone_model(
+    State(engine): State<Arc<FishVMicEngine>>,
+    mut multipart: Multipart,
+) -> Result<Json<VoiceModelInfo>, (StatusCode, Json<ApiErr>)> {
+    let mut title = String::new();
+    let mut description = String::new();
+    let mut visibility = "private".to_string();
+    let mut files: Vec<(String, Vec<u8>)> = Vec::new();
+
+    while let Some(field) = multipart.next_field().await.map_err(err_resp)? {
+        let name = field.name().unwrap_or("").to_string();
+        match name.as_str() {
+            "title" => title = field.text().await.map_err(err_resp)?,
+            "description" => description = field.text().await.map_err(err_resp)?,
+            "visibility" => visibility = field.text().await.map_err(err_resp)?,
+            "voices" => {
+                let fname = field.file_name().unwrap_or("sample.wav").to_string();
+                let bytes = field.bytes().await.map_err(err_resp)?.to_vec();
+                if !bytes.is_empty() {
+                    files.push((fname, bytes));
+                }
+            }
+            _ => {}
+        }
+    }
+    if title.trim().is_empty() || files.is_empty() {
+        return Err(err_resp("请填写音色名称并上传至少一个参考音频文件"));
+    }
+    let m = engine
+        .make_client()
+        .create_voice_model(title.trim(), description.trim(), &visibility, files)
+        .await
+        .map_err(err_resp)?;
+    Ok(Json(m))
+}
+
+async fn delete_model(
+    State(engine): State<Arc<FishVMicEngine>>,
+    Path(id): Path<String>,
+) -> Result<Json<serde_json::Value>, (StatusCode, Json<ApiErr>)> {
+    engine
+        .make_client()
+        .delete_voice_model(&id)
+        .await
+        .map_err(err_resp)?;
+    Ok(Json(serde_json::json!({ "ok": true })))
+}
+
+async fn get_wivrn_status(State(engine): State<Arc<FishVMicEngine>>) -> Json<serde_json::Value> {
+    let st = engine.wivrn_status();
+    Json(serde_json::json!({
+        "active": engine.is_wivrn_active(),
+        "status": st,
+    }))
+}
+
+async fn post_wivrn_toggle(
+    State(engine): State<Arc<FishVMicEngine>>,
+    Json(req): Json<ToggleReq>,
+) -> Json<serde_json::Value> {
+    let logs = if req.enabled {
+        engine.enable_wivrn_mode()
+    } else {
+        engine.disable_wivrn_mode()
+    };
+    Json(serde_json::json!({ "active": engine.is_wivrn_active(), "logs": logs }))
+}
+
+async fn post_default_mic(State(engine): State<Arc<FishVMicEngine>>) -> Json<serde_json::Value> {
+    let nid = engine.vmic.node_id();
+    let (ok, msg) = if nid > 0 {
+        set_default_source(nid)
+    } else {
+        (false, "虚拟麦节点尚未就绪".into())
+    };
+    Json(serde_json::json!({ "ok": ok, "message": msg }))
+}
+
+async fn post_wivrn_link(
+    State(engine): State<Arc<FishVMicEngine>>,
+    Json(req): Json<LinkReq>,
+) -> Json<serde_json::Value> {
+    let nname = engine.get_config().node_name;
+    let (ok, msg) = link_vmic_to_capture_node(&nname, &req.capture_name);
+    Json(serde_json::json!({ "ok": ok, "message": msg }))
+}

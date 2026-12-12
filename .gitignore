@@ -1,0 +1,9 @@
+/target
+/web/node_modules
+*.o
+*.so
+.env
+result
+result-*
+.direnv
+.DS_Store

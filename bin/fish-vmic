@@ -1,0 +1,9 @@
+#!/usr/bin/env bash
+set -euo pipefail
+ROOT="$(cd "$(dirname "$0")/.." && pwd)"
+BIN="$ROOT/target/release/fish-vmic"
+if [ ! -x "$BIN" ]; then
+  echo "[fish-vmic] 首次运行，正在编译 Rust release 二进制..."
+  cargo build --release --manifest-path "$ROOT/Cargo.toml"
+fi
+exec "$BIN" "$@"

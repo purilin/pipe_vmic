@@ -1,0 +1,873 @@
+use anyhow::Result;
+use crossterm::event::{self, Event, KeyCode, KeyEventKind, KeyModifiers};
+use crossterm::terminal::{
+    disable_raw_mode, enable_raw_mode, EnterAlternateScreen, LeaveAlternateScreen,
+};
+use crossterm::ExecutableCommand;
+use ratatui::backend::CrosstermBackend;
+use ratatui::layout::{Constraint, Direction, Layout, Rect};
+use ratatui::style::{Color, Modifier, Style};
+use ratatui::text::{Line, Span};
+use ratatui::widgets::{Block, Borders, Clear, List, ListItem, ListState, Paragraph, Wrap};
+use ratatui::{Frame, Terminal};
+use std::io::stdout;
+use std::sync::Arc;
+use std::time::{Duration, Instant};
+
+use crate::config::TTS_MODELS;
+use crate::engine::{EngineEvent, FishVMicEngine};
+use crate::fish_api::VoiceModelInfo;
+
+const SLASH_COMMANDS: &[(&str, &str)] = &[
+    ("/voice", "打开音色库弹窗（Space 免费耳机试听 · Enter 切换）"),
+    ("/model", "快速切换 Fish Audio TTS 模型"),
+    ("/preset", "切换已保存的角色预设"),
+    ("/import", "导入 Fish Audio 网页链接或 ID: /import <URL|ID>"),
+    ("/rec", "开始 / 停止语音转文字录音 (Ctrl+R)"),
+    ("/vad", "开关免提自动语音识别 (VAD)"),
+    ("/test", "发送免费测试提示音到虚拟麦"),
+    ("/wivrn", "开关 WiVRn VR 路由模式"),
+    ("/monitor", "开关本地耳机返听"),
+    ("/mute", "开关虚拟麦静音"),
+    ("/credit", "查询 Fish Audio API 余额"),
+    ("/stop", "打断当前播报与试听 (Esc)"),
+    ("/clear", "清空对话记录"),
+    ("/quit", "退出 TUI"),
+];
+
+const SPINNER: &[&str] = &["⠋", "⠙", "⠹", "⠸", "⠼", "⠴", "⠦", "⠧", "⠇", "⠏"];
+const WAVE_BARS: &[char] = &[' ', '▁', '▂', '▃', '▄', '▅', '▆', '▇', '█'];
+
+enum ModalMode {
+    None,
+    Models { selected: usize },
+    Presets { selected: usize },
+    Voices {
+        query: String,
+        searching: bool,
+        models: Vec<VoiceModelInfo>,
+        selected: usize,
+        status: String,
+    },
+}
+
+struct TuiState {
+    input: String,
+    logs: Vec<Line<'static>>,
+    sent_history: Vec<String>,
+    hist_idx: Option<usize>,
+    slash_selected: usize,
+    busy_text: String,
+    spinner_idx: usize,
+    wave: [f32; 10],
+    modal: ModalMode,
+}
+
+impl TuiState {
+    fn new(engine: &FishVMicEngine) -> Self {
+        let cfg = engine.get_config();
+        let mut logs = vec![
+            Line::from(vec![
+                Span::styled("◆ fish-vmic ", Style::default().fg(Color::Cyan).add_modifier(Modifier::BOLD)),
+                Span::styled(
+                    format!("v{}  ·  Rust + libpipewire · Codex 风格终端", env!("CARGO_PKG_VERSION")),
+                    Style::default().fg(Color::DarkGray),
+                ),
+            ]),
+            Line::from(vec![
+                Span::styled("  节点: ", Style::default().fg(Color::DarkGray)),
+                Span::styled(format!("{} (#{})  ", cfg.node_name, engine.vmic.node_id()), Style::default().fg(Color::Green)),
+                Span::styled("模型: ", Style::default().fg(Color::DarkGray)),
+                Span::styled(format!("{}  ", cfg.tts_model), Style::default().fg(Color::Cyan)),
+                Span::styled("音色: ", Style::default().fg(Color::DarkGray)),
+                Span::styled(cfg.reference_name.clone(), Style::default().fg(Color::White)),
+            ]),
+            Line::from(Span::styled(
+                "  提示: 输入 / 打开命令面板，输入 /test 免费测试虚拟麦，Ctrl+P 打开音色试听",
+                Style::default().fg(Color::DarkGray),
+            )),
+            Line::from(""),
+        ];
+        if cfg.resolved_api_key().is_empty() {
+            logs.push(Line::from(Span::styled(
+                "  ! 尚未配置 API Key，请运行 `fish-vmic config set api_key <KEY>` 或启动 Web UI 设置",
+                Style::default().fg(Color::Yellow),
+            )));
+        }
+        Self {
+            input: String::new(),
+            logs,
+            sent_history: Vec::new(),
+            hist_idx: None,
+            slash_selected: 0,
+            busy_text: String::new(),
+            spinner_idx: 0,
+            wave: [0.0; 10],
+            modal: ModalMode::None,
+        }
+    }
+
+    fn filtered_commands(&self) -> Vec<(&'static str, &'static str)> {
+        if !self.input.starts_with('/') || self.input.contains(' ') {
+            return Vec::new();
+        }
+        let low = self.input.to_lowercase();
+        SLASH_COMMANDS
+            .iter()
+            .copied()
+            .filter(|(c, _)| c.starts_with(&low))
+            .collect()
+    }
+}
+
+pub async fn run_tui(engine: Arc<FishVMicEngine>, enable_wivrn: bool) -> Result<()> {
+    enable_raw_mode()?;
+    stdout().execute(EnterAlternateScreen)?;
+    let backend = CrosstermBackend::new(stdout());
+    let mut terminal = Terminal::new(backend)?;
+
+    let mut state = TuiState::new(&engine);
+    if enable_wivrn {
+        for line in engine.enable_wivrn_mode() {
+            state.logs.push(Line::from(Span::styled(
+                format!("  [WiVRn] {line}"),
+                Style::default().fg(Color::Green),
+            )));
+        }
+    }
+
+    let mut ev_rx = engine.events.subscribe();
+    let (voice_tx, mut voice_rx) = tokio::sync::mpsc::channel::<Result<Vec<VoiceModelInfo>, String>>(4);
+    let mut last_tick = Instant::now();
+
+    let res = loop {
+        // Drain engine events
+        while let Ok(ev) = ev_rx.try_recv() {
+            match ev {
+                EngineEvent::Status { text } => {
+                    state.busy_text = if text == "就绪" { String::new() } else { text };
+                }
+                EngineEvent::History { record } => {
+                    state.busy_text.clear();
+                    state.logs.push(Line::from(vec![
+                        Span::styled("  ✓ ", Style::default().fg(Color::Green)),
+                        Span::styled(
+                            format!("{} · {} · {}ms", record.model, record.voice_name, record.elapsed_ms),
+                            Style::default().fg(Color::DarkGray),
+                        ),
+                    ]));
+                }
+                EngineEvent::Toast { message, kind } => {
+                    let color = match kind.as_str() {
+                        "error" => Color::Red,
+                        "warning" => Color::Yellow,
+                        "success" => Color::Green,
+                        _ => Color::Cyan,
+                    };
+                    state.logs.push(Line::from(Span::styled(
+                        format!("  • {message}"),
+                        Style::default().fg(color),
+                    )));
+                }
+                EngineEvent::Stt { text, auto_sent } => {
+                    if !text.is_empty() {
+                        if auto_sent {
+                            state.logs.push(Line::from(vec![
+                                Span::styled("🎙 ", Style::default().fg(Color::LightRed)),
+                                Span::raw(text),
+                            ]));
+                        } else {
+                            state.input = text;
+                        }
+                    }
+                }
+                EngineEvent::ConfigUpdated => {}
+            }
+        }
+
+        // Drain async voice search results
+        while let Ok(vr) = voice_rx.try_recv() {
+            if let ModalMode::Voices {
+                searching,
+                models,
+                selected,
+                status,
+                ..
+            } = &mut state.modal
+            {
+                *searching = false;
+                match vr {
+                    Ok(items) => {
+                        *status = format!("已加载 {} 个音色（↑/↓ 选择 · Space 免费耳机试听 · Enter 应用）", items.len());
+                        *models = items;
+                        *selected = 0;
+                    }
+                    Err(e) => {
+                        *status = format!("加载失败: {e}");
+                    }
+                }
+            }
+        }
+
+        // 20fps wave & spinner update
+        if last_tick.elapsed() >= Duration::from_millis(50) {
+            last_tick = Instant::now();
+            state.spinner_idx = (state.spinner_idx + 1) % SPINNER.len();
+            let lvl = if engine.is_ptt_active() {
+                engine.vmic.capture_level()
+            } else {
+                engine.vmic.output_level()
+            };
+            state.wave.rotate_left(1);
+            state.wave[9] = (lvl * 3.5).clamp(0.0, 1.0);
+        }
+
+        terminal.draw(|f| draw_ui(f, &engine, &state))?;
+
+        if event::poll(Duration::from_millis(25))? {
+            if let Event::Key(key) = event::read()? {
+                if key.kind != KeyEventKind::Press {
+                    continue;
+                }
+                if key.modifiers.contains(KeyModifiers::CONTROL)
+                    && matches!(key.code, KeyCode::Char('c') | KeyCode::Char('q'))
+                {
+                    break Ok(());
+                }
+
+                // Modal input handling
+                match &mut state.modal {
+                    ModalMode::Models { selected } => {
+                        match key.code {
+                            KeyCode::Esc => state.modal = ModalMode::None,
+                            KeyCode::Up => *selected = selected.saturating_sub(1),
+                            KeyCode::Down => *selected = (*selected + 1).min(TTS_MODELS.len() - 1),
+                            KeyCode::Enter => {
+                                let mid = TTS_MODELS[*selected].0.to_string();
+                                {
+                                    let mut cfg = engine.config.write().unwrap();
+                                    cfg.tts_model = mid.clone();
+                                }
+                                let _ = engine.save_current_config();
+                                state.logs.push(Line::from(Span::styled(
+                                    format!("  ✓ 已切换模型: {mid}"),
+                                    Style::default().fg(Color::Green),
+                                )));
+                                state.modal = ModalMode::None;
+                            }
+                            _ => {}
+                        }
+                        continue;
+                    }
+                    ModalMode::Presets { selected } => {
+                        let presets = engine.get_config().presets;
+                        match key.code {
+                            KeyCode::Esc => state.modal = ModalMode::None,
+                            KeyCode::Up => *selected = selected.saturating_sub(1),
+                            KeyCode::Down => {
+                                if !presets.is_empty() {
+                                    *selected = (*selected + 1).min(presets.len() - 1);
+                                }
+                            }
+                            KeyCode::Enter => {
+                                if let Some(p) = presets.get(*selected) {
+                                    {
+                                        let mut cfg = engine.config.write().unwrap();
+                                        cfg.apply_preset(p);
+                                    }
+                                    let _ = engine.save_current_config();
+                                    state.logs.push(Line::from(Span::styled(
+                                        format!("  ★ 已切换预设: {}", p.name),
+                                        Style::default().fg(Color::Green),
+                                    )));
+                                }
+                                state.modal = ModalMode::None;
+                            }
+                            _ => {}
+                        }
+                        continue;
+                    }
+                    ModalMode::Voices {
+                        query,
+                        searching,
+                        models,
+                        selected,
+                        status,
+                    } => {
+                        match key.code {
+                            KeyCode::Esc => {
+                                engine.stop_preview();
+                                state.modal = ModalMode::None;
+                            }
+                            KeyCode::Up => *selected = selected.saturating_sub(1),
+                            KeyCode::Down => {
+                                if !models.is_empty() {
+                                    *selected = (*selected + 1).min(models.len() - 1);
+                                }
+                            }
+                            KeyCode::Char(' ') => {
+                                if let Some(m) = models.get(*selected).cloned() {
+                                    *status = format!("▶ 正在耳机免费试听: {}...", m.title);
+                                    let eng = Arc::clone(&engine);
+                                    tokio::spawn(async move {
+                                        let _ = eng.preview_model(&m, false).await;
+                                    });
+                                }
+                            }
+                            KeyCode::Enter => {
+                                if let Some(m) = models.get(*selected).cloned() {
+                                    engine.stop_preview();
+                                    {
+                                        let mut cfg = engine.config.write().unwrap();
+                                        cfg.reference_id = m.id.clone();
+                                        cfg.reference_name = m.title.clone();
+                                    }
+                                    let _ = engine.save_current_config();
+                                    state.logs.push(Line::from(Span::styled(
+                                        format!("  ✓ 已切换音色: {} ({})", m.title, m.id),
+                                        Style::default().fg(Color::Green),
+                                    )));
+                                    state.modal = ModalMode::None;
+                                }
+                            }
+                            KeyCode::Backspace => {
+                                query.pop();
+                            }
+                            KeyCode::Tab => {
+                                *searching = true;
+                                *status = "正在搜索...".into();
+                                let q = query.clone();
+                                let eng = Arc::clone(&engine);
+                                let tx = voice_tx.clone();
+                                tokio::spawn(async move {
+                                    let r = eng
+                                        .make_client()
+                                        .list_models(&q, false, "", "task_count", 1, 20)
+                                        .await
+                                        .map(|(_, items)| items)
+                                        .map_err(|e| e.to_string());
+                                    let _ = tx.send(r).await;
+                                });
+                            }
+                            KeyCode::Char(c) => {
+                                query.push(c);
+                            }
+                            _ => {}
+                        }
+                        continue;
+                    }
+                    ModalMode::None => {}
+                }
+
+                // Global shortcuts
+                if key.modifiers.contains(KeyModifiers::CONTROL) {
+                    match key.code {
+                        KeyCode::Char('r') => {
+                            toggle_ptt(&engine, &mut state);
+                            continue;
+                        }
+                        KeyCode::Char('m') => {
+                            state.modal = ModalMode::Models { selected: 0 };
+                            continue;
+                        }
+                        KeyCode::Char('p') => {
+                            open_voices_modal(&engine, &mut state, &voice_tx);
+                            continue;
+                        }
+                        _ => {}
+                    }
+                }
+
+                let cmds = state.filtered_commands();
+                match key.code {
+                    KeyCode::Esc => {
+                        if !cmds.is_empty() {
+                            state.input.clear();
+                        } else {
+                            engine.interrupt();
+                            state.busy_text.clear();
+                            state.logs.push(Line::from(Span::styled(
+                                "  ■ 已打断播报",
+                                Style::default().fg(Color::Yellow),
+                            )));
+                        }
+                    }
+                    KeyCode::Up => {
+                        if !cmds.is_empty() {
+                            state.slash_selected = state.slash_selected.saturating_sub(1);
+                        } else if !state.sent_history.is_empty() {
+                            let next = match state.hist_idx {
+                                None => 0,
+                                Some(i) => (i + 1).min(state.sent_history.len() - 1),
+                            };
+                            state.hist_idx = Some(next);
+                            state.input = state.sent_history[state.sent_history.len() - 1 - next].clone();
+                        }
+                    }
+                    KeyCode::Down => {
+                        if !cmds.is_empty() {
+                            state.slash_selected = (state.slash_selected + 1).min(cmds.len() - 1);
+                        } else if let Some(i) = state.hist_idx {
+                            if i == 0 {
+                                state.hist_idx = None;
+                                state.input.clear();
+                            } else {
+                                state.hist_idx = Some(i - 1);
+                                state.input = state.sent_history[state.sent_history.len() - i].clone();
+                            }
+                        }
+                    }
+                    KeyCode::Tab => {
+                        if let Some((cmd, _)) = cmds.get(state.slash_selected) {
+                            state.input = if *cmd == "/import" {
+                                format!("{cmd} ")
+                            } else {
+                                cmd.to_string()
+                            };
+                        }
+                    }
+                    KeyCode::Backspace => {
+                        state.input.pop();
+                        state.slash_selected = 0;
+                    }
+                    KeyCode::Enter => {
+                        let mut raw = state.input.trim().to_string();
+                        if !cmds.is_empty() && !raw.contains(' ') {
+                            if let Some((cmd, _)) = cmds.get(state.slash_selected) {
+                                raw = cmd.to_string();
+                            }
+                        }
+                        state.input.clear();
+                        state.slash_selected = 0;
+                        state.hist_idx = None;
+                        if raw.is_empty() {
+                            continue;
+                        }
+                        if raw == "/quit" || raw == "/exit" {
+                            break Ok(());
+                        }
+                        if raw.starts_with('/') {
+                            handle_slash(&raw, &engine, &mut state, &voice_tx);
+                        } else {
+                            state.sent_history.push(raw.clone());
+                            state.logs.push(Line::from(vec![
+                                Span::styled("› ", Style::default().fg(Color::Cyan).add_modifier(Modifier::BOLD)),
+                                Span::raw(raw.clone()),
+                            ]));
+                            let eng = Arc::clone(&engine);
+                            tokio::spawn(async move {
+                                if let Err(e) = eng.speak(&raw, "keyboard", false, false).await {
+                                    let _ = eng.events.send(EngineEvent::Toast {
+                                        message: e.to_string(),
+                                        kind: "error".into(),
+                                    });
+                                }
+                            });
+                        }
+                    }
+                    KeyCode::Char(c) => {
+                        state.input.push(c);
+                        state.slash_selected = 0;
+                    }
+                    _ => {}
+                }
+            }
+        }
+    };
+
+    disable_raw_mode()?;
+    stdout().execute(LeaveAlternateScreen)?;
+    res
+}
+
+fn toggle_ptt(engine: &Arc<FishVMicEngine>, state: &mut TuiState) {
+    if !engine.is_ptt_active() {
+        if !engine.start_ptt() {
+            state.logs.push(Line::from(Span::styled(
+                "  ✕ 无法打开 PipeWire 录音流",
+                Style::default().fg(Color::Red),
+            )));
+        }
+    } else {
+        state.busy_text = "正在调用 Fish Audio ASR 识别...".into();
+        let eng = Arc::clone(engine);
+        tokio::spawn(async move {
+            if let Err(e) = eng.stop_ptt_and_transcribe().await {
+                let _ = eng.events.send(EngineEvent::Toast {
+                    message: format!("ASR 失败: {e}"),
+                    kind: "error".into(),
+                });
+            }
+        });
+    }
+}
+
+fn open_voices_modal(
+    engine: &Arc<FishVMicEngine>,
+    state: &mut TuiState,
+    voice_tx: &tokio::sync::mpsc::Sender<Result<Vec<VoiceModelInfo>, String>>,
+) {
+    state.modal = ModalMode::Voices {
+        query: String::new(),
+        searching: true,
+        models: Vec::new(),
+        selected: 0,
+        status: "正在加载 Fish Audio 热门音色...".into(),
+    };
+    let eng = Arc::clone(engine);
+    let tx = voice_tx.clone();
+    tokio::spawn(async move {
+        let r = eng
+            .make_client()
+            .list_models("", false, "", "task_count", 1, 20)
+            .await
+            .map(|(_, items)| items)
+            .map_err(|e| e.to_string());
+        let _ = tx.send(r).await;
+    });
+}
+
+fn handle_slash(
+    raw: &str,
+    engine: &Arc<FishVMicEngine>,
+    state: &mut TuiState,
+    voice_tx: &tokio::sync::mpsc::Sender<Result<Vec<VoiceModelInfo>, String>>,
+) {
+    let mut parts = raw.splitn(2, ' ');
+    let cmd = parts.next().unwrap_or("");
+    let arg = parts.next().unwrap_or("").trim();
+
+    match cmd {
+        "/voice" => open_voices_modal(engine, state, voice_tx),
+        "/model" => state.modal = ModalMode::Models { selected: 0 },
+        "/preset" => state.modal = ModalMode::Presets { selected: 0 },
+        "/rec" => toggle_ptt(engine, state),
+        "/vad" => {
+            if engine.is_vad_active() {
+                engine.stop_vad();
+                state.logs.push(Line::from(Span::styled("  免提 VAD 已关闭", Style::default().fg(Color::DarkGray))));
+            } else if engine.start_vad() {
+                state.logs.push(Line::from(Span::styled("  免提 VAD 已开启", Style::default().fg(Color::Green))));
+            }
+        }
+        "/test" => {
+            engine.play_test_tone(0.7, false);
+            state.logs.push(Line::from(Span::styled(
+                "  🔊 已发送免费测试提示音到虚拟麦",
+                Style::default().fg(Color::Cyan),
+            )));
+        }
+        "/wivrn" => {
+            let logs = if engine.is_wivrn_active() {
+                engine.disable_wivrn_mode()
+            } else {
+                engine.enable_wivrn_mode()
+            };
+            for l in logs {
+                state.logs.push(Line::from(Span::styled(format!("  [WiVRn] {l}"), Style::default().fg(Color::Green))));
+            }
+        }
+        "/monitor" => {
+            let enabled = {
+                let mut cfg = engine.config.write().unwrap();
+                cfg.monitor_enabled = !cfg.monitor_enabled;
+                engine.vmic.set_monitor(cfg.monitor_enabled, cfg.monitor_gain);
+                cfg.monitor_enabled
+            };
+            let _ = engine.save_current_config();
+            state.logs.push(Line::from(Span::styled(
+                format!("  本地耳机返听: {}", if enabled { "开" } else { "关" }),
+                Style::default().fg(Color::Cyan),
+            )));
+        }
+        "/mute" => {
+            let m = !engine.is_muted();
+            engine.set_muted(m);
+            state.logs.push(Line::from(Span::styled(
+                format!("  虚拟麦: {}", if m { "已静音" } else { "已取消静音" }),
+                Style::default().fg(Color::Yellow),
+            )));
+        }
+        "/credit" => {
+            state.busy_text = "查询余额...".into();
+            let eng = Arc::clone(engine);
+            tokio::spawn(async move {
+                match eng.make_client().get_api_credit().await {
+                    Ok(c) => {
+                        let _ = eng.events.send(EngineEvent::Toast {
+                            message: format!("API 余额: {}", c.credit),
+                            kind: "success".into(),
+                        });
+                    }
+                    Err(e) => {
+                        let _ = eng.events.send(EngineEvent::Toast {
+                            message: format!("查询失败: {e}"),
+                            kind: "error".into(),
+                        });
+                    }
+                }
+                let _ = eng.events.send(EngineEvent::Status { text: "就绪".into() });
+            });
+        }
+        "/import" => {
+            if arg.is_empty() {
+                state.logs.push(Line::from(Span::styled("  用法: /import <FishAudio链接或模型ID>", Style::default().fg(Color::Yellow))));
+            } else {
+                let target = arg.to_string();
+                let eng = Arc::clone(engine);
+                tokio::spawn(async move {
+                    match eng.make_client().get_model(&target).await {
+                        Ok(m) => {
+                            {
+                                let mut cfg = eng.config.write().unwrap();
+                                cfg.reference_id = m.id.clone();
+                                cfg.reference_name = m.title.clone();
+                            }
+                            let _ = eng.save_current_config();
+                            let _ = eng.events.send(EngineEvent::Toast {
+                                message: format!("已导入并切换音色: {}", m.title),
+                                kind: "success".into(),
+                            });
+                        }
+                        Err(e) => {
+                            let _ = eng.events.send(EngineEvent::Toast {
+                                message: format!("导入失败: {e}"),
+                                kind: "error".into(),
+                            });
+                        }
+                    }
+                });
+            }
+        }
+        "/stop" => {
+            engine.interrupt();
+            state.busy_text.clear();
+        }
+        "/clear" => state.logs.clear(),
+        _ => state.logs.push(Line::from(Span::styled(
+            format!("  未知命令: {cmd}（输入 / 查看列表）"),
+            Style::default().fg(Color::Red),
+        ))),
+    }
+}
+
+fn draw_ui(f: &mut Frame, engine: &FishVMicEngine, state: &TuiState) {
+    let cmds = state.filtered_commands();
+    let slash_h = if cmds.is_empty() { 0 } else { (cmds.len() as u16 + 2).min(10) };
+
+    let chunks = Layout::default()
+        .direction(Direction::Vertical)
+        .constraints([
+            Constraint::Length(1),
+            Constraint::Min(5),
+            Constraint::Length(slash_h),
+            Constraint::Length(1),
+            Constraint::Length(3),
+            Constraint::Length(1),
+        ])
+        .split(f.area());
+
+    // 1. Top Header Strip with live 20fps wave
+    let cfg = engine.get_config();
+    let wave_str: String = state
+        .wave
+        .iter()
+        .map(|&v| WAVE_BARS[((v * (WAVE_BARS.len() - 1) as f32).round() as usize).min(WAVE_BARS.len() - 1)])
+        .collect();
+    let dot_color = if engine.is_muted() {
+        Color::Red
+    } else if engine.vmic.state() == "streaming" {
+        Color::Green
+    } else {
+        Color::Yellow
+    };
+    let mut header_spans = vec![
+        Span::styled(" ◆ fish-vmic ", Style::default().fg(Color::Cyan).add_modifier(Modifier::BOLD)),
+        Span::styled("│ ", Style::default().fg(Color::DarkGray)),
+        Span::styled(format!("{} · {} ", cfg.tts_model, cfg.reference_name), Style::default().fg(Color::White)),
+        Span::styled("│ ", Style::default().fg(Color::DarkGray)),
+        Span::styled("● ", Style::default().fg(dot_color)),
+        Span::styled(format!("{}#{} ", cfg.node_name, engine.vmic.node_id()), Style::default().fg(Color::Gray)),
+        Span::styled(format!("{wave_str} "), Style::default().fg(Color::Cyan)),
+    ];
+    if engine.is_wivrn_active() {
+        header_spans.push(Span::styled("[WiVRn] ", Style::default().fg(Color::Green)));
+    }
+    if engine.is_vad_active() {
+        header_spans.push(Span::styled("[VAD] ", Style::default().fg(Color::Yellow)));
+    }
+    if cfg.monitor_enabled {
+        header_spans.push(Span::styled("[MON] ", Style::default().fg(Color::Cyan)));
+    }
+    if engine.is_muted() {
+        header_spans.push(Span::styled("[MUTE] ", Style::default().fg(Color::Red)));
+    }
+    f.render_widget(
+        Paragraph::new(Line::from(header_spans)).style(Style::default().bg(Color::Rgb(16, 21, 32))),
+        chunks[0],
+    );
+
+    // 2. Scrollable Transcript
+    let log_h = chunks[1].height as usize;
+    let skip = state.logs.len().saturating_sub(log_h.saturating_sub(1));
+    let visible: Vec<Line> = state.logs.iter().skip(skip).cloned().collect();
+    f.render_widget(Paragraph::new(visible).wrap(Wrap { trim: false }), chunks[1]);
+
+    // 3. Inline Codex-style Slash Command Palette
+    if !cmds.is_empty() {
+        let items: Vec<ListItem> = cmds
+            .iter()
+            .map(|(c, d)| {
+                ListItem::new(Line::from(vec![
+                    Span::styled(format!(" {c:10}"), Style::default().fg(Color::Cyan).add_modifier(Modifier::BOLD)),
+                    Span::styled(*d, Style::default().fg(Color::Gray)),
+                ]))
+            })
+            .collect();
+        let mut ls = ListState::default();
+        ls.select(Some(state.slash_selected.min(cmds.len() - 1)));
+        let list = List::new(items)
+            .block(
+                Block::default()
+                    .borders(Borders::ALL)
+                    .border_style(Style::default().fg(Color::Rgb(45, 65, 95)))
+                    .title(" 命令菜单 "),
+            )
+            .highlight_style(Style::default().bg(Color::Rgb(24, 38, 58)).add_modifier(Modifier::BOLD));
+        f.render_stateful_widget(list, chunks[2], &mut ls);
+    }
+
+    // 4. Status Spinner Line
+    let status_line = if engine.is_ptt_active() {
+        Line::from(Span::styled(
+            format!("  {} 正在录音... 再次按 Ctrl+R 结束并识别", SPINNER[state.spinner_idx]),
+            Style::default().fg(Color::LightRed).add_modifier(Modifier::BOLD),
+        ))
+    } else if !state.busy_text.is_empty() {
+        Line::from(Span::styled(
+            format!("  {} {}", SPINNER[state.spinner_idx], state.busy_text),
+            Style::default().fg(Color::Cyan),
+        ))
+    } else {
+        Line::from("")
+    };
+    f.render_widget(Paragraph::new(status_line), chunks[3]);
+
+    // 5. Codex Prompt Composer
+    let border_col = if engine.is_ptt_active() {
+        Color::LightRed
+    } else {
+        Color::Cyan
+    };
+    let composer = Paragraph::new(Line::from(vec![
+        Span::styled("› ", Style::default().fg(border_col).add_modifier(Modifier::BOLD)),
+        Span::raw(&state.input),
+        Span::styled("▌", Style::default().fg(Color::DarkGray)),
+    ]))
+    .block(
+        Block::default()
+            .borders(Borders::ALL)
+            .border_style(Style::default().fg(border_col)),
+    );
+    f.render_widget(composer, chunks[4]);
+
+    // 6. Footer Keybind Hints
+    f.render_widget(
+        Paragraph::new(" Enter 发送 · / 命令菜单 · Ctrl+R 录音 · Ctrl+P 音色试听 · Ctrl+M 切模型 · Esc 打断 · Ctrl+Q 退出")
+            .style(Style::default().fg(Color::DarkGray)),
+        chunks[5],
+    );
+
+    // Optional Modal Overlay
+    match &state.modal {
+        ModalMode::Models { selected } => {
+            let area = centered_rect(64, 12, f.area());
+            f.render_widget(Clear, area);
+            let items: Vec<ListItem> = TTS_MODELS
+                .iter()
+                .map(|(id, desc)| ListItem::new(format!(" {id:12}  {desc}")))
+                .collect();
+            let mut ls = ListState::default();
+            ls.select(Some(*selected));
+            let list = List::new(items)
+                .block(
+                    Block::default()
+                        .borders(Borders::ALL)
+                        .border_style(Style::default().fg(Color::Cyan))
+                        .title(" 选择 Fish Audio TTS 模型 (Enter 确认 · Esc 取消) "),
+                )
+                .highlight_style(Style::default().bg(Color::Rgb(24, 42, 66)).fg(Color::White));
+            f.render_stateful_widget(list, area, &mut ls);
+        }
+        ModalMode::Presets { selected } => {
+            let area = centered_rect(68, 14, f.area());
+            f.render_widget(Clear, area);
+            let presets = engine.get_config().presets;
+            let items: Vec<ListItem> = presets
+                .iter()
+                .map(|p| ListItem::new(format!(" ★ {}  ({} · {:.2}x)", p.name, p.model, p.speed)))
+                .collect();
+            let mut ls = ListState::default();
+            if !items.is_empty() {
+                ls.select(Some((*selected).min(items.len() - 1)));
+            }
+            let list = List::new(items)
+                .block(
+                    Block::default()
+                        .borders(Borders::ALL)
+                        .border_style(Style::default().fg(Color::Cyan))
+                        .title(" 切换角色预设 (Enter 确认 · Esc 取消) "),
+                )
+                .highlight_style(Style::default().bg(Color::Rgb(24, 42, 66)).fg(Color::White));
+            f.render_stateful_widget(list, area, &mut ls);
+        }
+        ModalMode::Voices {
+            query,
+            models,
+            selected,
+            status,
+            ..
+        } => {
+            let area = centered_rect(84, 22, f.area());
+            f.render_widget(Clear, area);
+            let inner = Layout::default()
+                .direction(Direction::Vertical)
+                .constraints([Constraint::Length(3), Constraint::Min(5), Constraint::Length(1)])
+                .split(area);
+            f.render_widget(
+                Paragraph::new(format!(" 搜索词: {query}▌  (按 Tab 执行搜索)"))
+                    .block(Block::default().borders(Borders::ALL).border_style(Style::default().fg(Color::Cyan)).title(" Fish Audio 音色库 ")),
+                inner[0],
+            );
+            let items: Vec<ListItem> = models
+                .iter()
+                .map(|m| {
+                    let mark = if m.has_preview { "▶" } else { "○" };
+                    let lang = m.languages.first().map(String::as_str).unwrap_or("-");
+                    ListItem::new(format!(" {mark} {}  [{lang}] · {} · {}次", m.title, m.author, m.task_count))
+                })
+                .collect();
+            let mut ls = ListState::default();
+            if !items.is_empty() {
+                ls.select(Some((*selected).min(items.len() - 1)));
+            }
+            let list = List::new(items)
+                .block(Block::default().borders(Borders::ALL).border_style(Style::default().fg(Color::DarkGray)))
+                .highlight_style(Style::default().bg(Color::Rgb(24, 42, 66)).fg(Color::White));
+            f.render_stateful_widget(list, inner[1], &mut ls);
+            f.render_widget(
+                Paragraph::new(format!(" {status}")).style(Style::default().fg(Color::Cyan)),
+                inner[2],
+            );
+        }
+        ModalMode::None => {}
+    }
+}
+
+fn centered_rect(width: u16, height: u16, area: Rect) -> Rect {
+    let w = width.min(area.width.saturating_sub(4));
+    let h = height.min(area.height.saturating_sub(2));
+    let x = area.x + (area.width.saturating_sub(w)) / 2;
+    let y = area.y + (area.height.saturating_sub(h)) / 2;
+    Rect::new(x, y, w, h)
+}
