@@ -168,8 +168,8 @@
             systemd.user.services.pipe-vmic = {
               Unit = {
                 Description = "pipe-vmic — FishAudio PipeWire Virtual Microphone & Web UI";
-                After = [ "pipewire.service" "wireplumber.service" "graphical-session.target" ];
-                PartOf = [ "graphical-session.target" ];
+                After = [ "pipewire.service" "wireplumber.service" ];
+                Wants = [ "pipewire.service" "wireplumber.service" ];
               };
 
               Service = {
@@ -181,7 +181,7 @@
               };
 
               Install = {
-                WantedBy = [ "graphical-session.target" ];
+                WantedBy = [ "default.target" ];
               };
             };
           };
@@ -199,9 +199,9 @@
 
             systemd.user.services.pipe-vmic = {
               description = "pipe-vmic — FishAudio PipeWire Virtual Microphone & Web UI";
-              after = [ "pipewire.service" "wireplumber.service" "graphical-session.target" ];
-              partOf = [ "graphical-session.target" ];
-              wantedBy = [ "graphical-session.target" ];
+              after = [ "pipewire.service" "wireplumber.service" ];
+              wants = [ "pipewire.service" "wireplumber.service" ];
+              wantedBy = [ "default.target" ];
 
               serviceConfig = {
                 ExecStart = mkExecStart { inherit lib cfg; };
