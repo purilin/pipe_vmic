@@ -14,7 +14,7 @@ use tower_http::cors::CorsLayer;
 
 use crate::config::AppConfig;
 use crate::engine::{EngineEvent, FishVMicEngine};
-use crate::fish_api::VoiceModelInfo;
+use crate::fish_api::{ModelListFilter, VoiceModelInfo};
 use crate::wivrn::{disconnect_all_mixer_links, inspect_mixer_status, link_vmic_to_capture_node, set_default_source, set_mixer_link};
 
 const INDEX_HTML: &str = include_str!("../web/dist/index.html");
@@ -39,9 +39,19 @@ struct ModelsQuery {
     #[serde(default)]
     title: String,
     #[serde(default)]
+    tag: String,
+    #[serde(default)]
     self_only: bool,
     #[serde(default)]
     language: String,
+    #[serde(default)]
+    title_language: String,
+    #[serde(default)]
+    visibility: String,
+    #[serde(default)]
+    licensed: bool,
+    #[serde(default)]
+    author_id: String,
     #[serde(default = "default_sort")]
     sort_by: String,
     #[serde(default = "default_page")]
@@ -384,9 +394,28 @@ async fn get_models(
     State(engine): State<Arc<FishVMicEngine>>,
     Query(q): Query<ModelsQuery>,
 ) -> Result<Json<serde_json::Value>, (StatusCode, Json<ApiErr>)> {
+    let tags: Vec<String> = q
+        .tag
+        .split(',')
+        .map(|t| t.trim().to_string())
+        .filter(|t| !t.is_empty())
+        .collect();
+    let filter = ModelListFilter {
+        title: q.title,
+        tags,
+        self_only: q.self_only,
+        language: q.language,
+        title_language: q.title_language,
+        visibility: q.visibility,
+        licensed: q.licensed,
+        author_id: q.author_id,
+        sort_by: q.sort_by,
+        page_number: q.page,
+        page_size: 24,
+    };
     let (total, items) = engine
         .make_client()
-        .list_models(&q.title, q.self_only, &q.language, &q.sort_by, q.page, 24)
+        .list_models_filtered(&filter)
         .await
         .map_err(err_resp)?;
     Ok(Json(serde_json::json!({ "total": total, "items": items })))

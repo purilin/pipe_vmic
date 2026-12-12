@@ -12,6 +12,10 @@ import {
   X,
   BookmarkPlus,
   Headphones,
+  ShieldCheck,
+  Tag,
+  RotateCcw,
+  User,
 } from 'lucide-react';
 import { toast } from 'sonner';
 import { api } from '../api';
@@ -24,15 +28,76 @@ interface VoicesViewProps {
   onSaveConfig: (next: AppConfig, silent?: boolean) => Promise<void>;
 }
 
+const QUICK_TAGS = [
+  '女声',
+  '男声',
+  '二次元',
+  '甜美',
+  '温柔',
+  '御姐',
+  '萝莉',
+  '少年',
+  '旁白',
+  '游戏',
+  'ASMR',
+  '搞笑',
+  'anime',
+  'female',
+  'male',
+];
+
 export function VoicesView({ config, previewingId, onSaveConfig }: VoicesViewProps) {
   const [query, setQuery] = useState('');
   const [language, setLanguage] = useState('');
-  const [sortBy, setSortBy] = useState<'task_count' | 'created_at'>('task_count');
+  const [titleLanguage, setTitleLanguage] = useState('');
+  const [selectedTags, setSelectedTags] = useState<string[]>([]);
+  const [customTagInput, setCustomTagInput] = useState('');
+  const [sortBy, setSortBy] = useState<'score' | 'task_count' | 'created_at'>('task_count');
   const [selfOnly, setSelfOnly] = useState(false);
+  const [visibility, setVisibility] = useState<'' | 'public' | 'unlist' | 'private'>('');
+  const [licensedOnly, setLicensedOnly] = useState(false);
+  const [authorFilter, setAuthorFilter] = useState<{ id: string; name: string } | null>(null);
   const [page, setPage] = useState(1);
   const [total, setTotal] = useState(0);
   const [models, setModels] = useState<VoiceModelInfo[]>([]);
   const [loading, setLoading] = useState(false);
+
+  const toggleTag = (t: string) => {
+    const clean = t.trim();
+    if (!clean) return;
+    setSelectedTags((prev) =>
+      prev.includes(clean) ? prev.filter((x) => x !== clean) : [...prev, clean]
+    );
+  };
+
+  const addCustomTag = () => {
+    const clean = customTagInput.trim();
+    if (!clean) return;
+    if (!selectedTags.includes(clean)) {
+      setSelectedTags((prev) => [...prev, clean]);
+    }
+    setCustomTagInput('');
+  };
+
+  const hasActiveFilters =
+    Boolean(query.trim()) ||
+    Boolean(language) ||
+    Boolean(titleLanguage) ||
+    selectedTags.length > 0 ||
+    licensedOnly ||
+    Boolean(visibility) ||
+    Boolean(authorFilter);
+
+  const resetFilters = () => {
+    setQuery('');
+    setLanguage('');
+    setTitleLanguage('');
+    setSelectedTags([]);
+    setCustomTagInput('');
+    setLicensedOnly(false);
+    setVisibility('');
+    setAuthorFilter(null);
+  };
 
   // Import by URL / ID
   const [importInput, setImportInput] = useState('');
@@ -51,7 +116,12 @@ export function VoicesView({ config, previewingId, onSaveConfig }: VoicesViewPro
     try {
       const res = await api.listModels({
         title: query.trim(),
+        tags: selectedTags,
         language,
+        title_language: titleLanguage,
+        visibility: selfOnly ? visibility : '',
+        licensed: !selfOnly && licensedOnly,
+        author_id: !selfOnly && authorFilter ? authorFilter.id : '',
         sort_by: sortBy,
         self_only: selfOnly,
         page: targetPage,
@@ -69,7 +139,7 @@ export function VoicesView({ config, previewingId, onSaveConfig }: VoicesViewPro
     fetchModels(1);
     setPage(1);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [language, sortBy, selfOnly]);
+  }, [language, titleLanguage, selectedTags, sortBy, selfOnly, visibility, licensedOnly, authorFilter]);
 
   const handleImport = async () => {
     if (!importInput.trim()) return;
@@ -191,13 +261,32 @@ export function VoicesView({ config, previewingId, onSaveConfig }: VoicesViewPro
           <select
             value={language}
             onChange={(e) => setLanguage(e.target.value)}
-            className="rounded-xl border border-white/[0.08] bg-zinc-950 px-3 py-2 text-xs text-zinc-300 outline-none"
+            title="按音频语种筛选"
+            className="rounded-xl border border-white/[0.08] bg-zinc-950 px-2.5 py-2 text-xs text-zinc-300 outline-none"
           >
             <option value="">全部语种</option>
             <option value="zh">中文 (zh)</option>
             <option value="ja">日语 (ja)</option>
             <option value="en">英语 (en)</option>
             <option value="ko">韩语 (ko)</option>
+            <option value="yue">粤语 (yue)</option>
+            <option value="fr">法语 (fr)</option>
+            <option value="de">德语 (de)</option>
+            <option value="es">西语 (es)</option>
+            <option value="ru">俄语 (ru)</option>
+          </select>
+
+          <select
+            value={titleLanguage}
+            onChange={(e) => setTitleLanguage(e.target.value)}
+            title="按标题语言筛选（快速筛出中文/日文社区音色）"
+            className="rounded-xl border border-white/[0.08] bg-zinc-950 px-2.5 py-2 text-xs text-zinc-300 outline-none"
+          >
+            <option value="">标题不限</option>
+            <option value="zh">中文标题</option>
+            <option value="ja">日文标题</option>
+            <option value="en">英文标题</option>
+            <option value="ko">韩文标题</option>
           </select>
 
           <SegmentedControl
@@ -205,16 +294,34 @@ export function VoicesView({ config, previewingId, onSaveConfig }: VoicesViewPro
             value={sortBy}
             onChange={setSortBy}
             options={[
+              { value: 'score', label: '综合' },
               { value: 'task_count', label: '热门' },
               { value: 'created_at', label: '最新' },
             ]}
           />
 
+          {!selfOnly && (
+            <button
+              type="button"
+              onClick={() => setLicensedOnly((v) => !v)}
+              title="仅显示 Fish Audio 官方版权授权音色"
+              className={cn(
+                'inline-flex items-center gap-1 rounded-xl border px-2.5 py-2 text-xs font-medium transition-colors',
+                licensedOnly
+                  ? 'border-emerald-400/40 bg-emerald-500/15 text-emerald-300'
+                  : 'border-white/[0.08] bg-zinc-950 text-zinc-400 hover:text-zinc-200'
+              )}
+            >
+              <ShieldCheck className="h-3.5 w-3.5" />
+              官方授权
+            </button>
+          )}
+
           <button
             type="button"
-            onClick={() => setSelfOnly((s) => !s)}
+            onClick={() => setSelfOnly((v) => !v)}
             className={cn(
-              'rounded-xl border px-3 py-2 text-xs font-medium transition-colors',
+              'rounded-xl border px-2.5 py-2 text-xs font-medium transition-colors',
               selfOnly
                 ? 'border-zinc-200/40 bg-zinc-100 text-zinc-950'
                 : 'border-white/[0.08] bg-zinc-950 text-zinc-400 hover:text-zinc-200'
@@ -222,6 +329,20 @@ export function VoicesView({ config, previewingId, onSaveConfig }: VoicesViewPro
           >
             仅我的音色
           </button>
+
+          {selfOnly && (
+            <select
+              value={visibility}
+              onChange={(e) => setVisibility(e.target.value as '' | 'public' | 'unlist' | 'private')}
+              title="按可见性筛选我的音色"
+              className="rounded-xl border border-white/[0.08] bg-zinc-950 px-2.5 py-2 text-xs text-zinc-300 outline-none"
+            >
+              <option value="">全部可见性</option>
+              <option value="public">公开 (public)</option>
+              <option value="unlist">未列出 (unlist)</option>
+              <option value="private">私有 (private)</option>
+            </select>
+          )}
 
           <motion.button
             whileTap={{ scale: 0.96 }}
@@ -241,6 +362,83 @@ export function VoicesView({ config, previewingId, onSaveConfig }: VoicesViewPro
             <Plus className="h-3.5 w-3.5" />
             克隆新音色
           </motion.button>
+        </div>
+
+        {/* Style Tags + Custom Tag + Active Author Filter */}
+        <div className="flex flex-wrap items-center gap-1.5 border-t border-white/[0.05] pt-3">
+          <span className="mr-0.5 inline-flex items-center gap-1 text-[11px] text-zinc-500">
+            <Tag className="h-3 w-3" />
+            标签:
+          </span>
+          {QUICK_TAGS.map((t) => {
+            const active = selectedTags.includes(t);
+            return (
+              <button
+                key={t}
+                type="button"
+                onClick={() => toggleTag(t)}
+                className={cn(
+                  'rounded-lg border px-2 py-0.5 text-[11px] transition-colors',
+                  active
+                    ? 'border-zinc-200/40 bg-zinc-100 font-medium text-zinc-950'
+                    : 'border-white/[0.06] bg-white/[0.02] text-zinc-400 hover:border-white/15 hover:text-zinc-200'
+                )}
+              >
+                {t}
+              </button>
+            );
+          })}
+          {selectedTags
+            .filter((t) => !QUICK_TAGS.includes(t))
+            .map((t) => (
+              <button
+                key={`custom-${t}`}
+                type="button"
+                onClick={() => toggleTag(t)}
+                className="inline-flex items-center gap-1 rounded-lg border border-sky-400/35 bg-sky-500/15 px-2 py-0.5 text-[11px] font-medium text-sky-200"
+              >
+                #{t}
+                <X className="h-2.5 w-2.5" />
+              </button>
+            ))}
+
+          <input
+            type="text"
+            value={customTagInput}
+            onChange={(e) => setCustomTagInput(e.target.value)}
+            onKeyDown={(e) => {
+              if (e.key === 'Enter') {
+                e.preventDefault();
+                addCustomTag();
+              }
+            }}
+            placeholder="+ 自定义标签回车"
+            className="w-28 rounded-lg border border-white/[0.07] bg-zinc-950/70 px-2 py-0.5 text-[11px] text-zinc-200 placeholder-zinc-600 outline-none focus:border-white/25"
+          />
+
+          {authorFilter && !selfOnly && (
+            <button
+              type="button"
+              onClick={() => setAuthorFilter(null)}
+              title="点击清除作者筛选"
+              className="inline-flex items-center gap-1 rounded-lg border border-amber-400/35 bg-amber-500/15 px-2 py-0.5 text-[11px] text-amber-200"
+            >
+              <User className="h-2.5 w-2.5" />
+              @{authorFilter.name}
+              <X className="h-2.5 w-2.5" />
+            </button>
+          )}
+
+          {hasActiveFilters && (
+            <button
+              type="button"
+              onClick={resetFilters}
+              className="ml-auto inline-flex items-center gap-1 rounded-lg border border-white/[0.08] px-2 py-0.5 text-[11px] text-zinc-400 hover:bg-white/[0.06] hover:text-zinc-200"
+            >
+              <RotateCcw className="h-2.5 w-2.5" />
+              重置筛选
+            </button>
+          )}
         </div>
 
         {/* Direct URL / Model ID Import */}
@@ -316,7 +514,28 @@ export function VoicesView({ config, previewingId, onSaveConfig }: VoicesViewPro
                       {m.description || '暂无简介'}
                     </p>
                     <div className="mt-2.5 flex flex-wrap items-center gap-1.5 font-mono text-[10px] text-zinc-500">
-                      {m.author && <span>@{m.author}</span>}
+                      {m.author && (
+                        <button
+                          type="button"
+                          disabled={!m.author_id || selfOnly}
+                          title={m.author_id && !selfOnly ? `筛选 @${m.author} 的全部音色` : undefined}
+                          onClick={() =>
+                            m.author_id && !selfOnly && setAuthorFilter({ id: m.author_id, name: m.author })
+                          }
+                          className={cn(
+                            'transition-colors',
+                            m.author_id && !selfOnly && 'hover:text-zinc-200 hover:underline'
+                          )}
+                        >
+                          @{m.author}
+                        </button>
+                      )}
+                      {m.licensed && (
+                        <span className="inline-flex items-center gap-0.5 rounded bg-emerald-500/15 px-1.5 py-0.5 text-emerald-300">
+                          <ShieldCheck className="h-2.5 w-2.5" />
+                          授权
+                        </span>
+                      )}
                       {m.languages.slice(0, 3).map((l) => (
                         <span key={l} className="rounded bg-white/[0.05] px-1.5 py-0.5 uppercase">
                           {l}
@@ -324,6 +543,28 @@ export function VoicesView({ config, previewingId, onSaveConfig }: VoicesViewPro
                       ))}
                       <span className="ml-auto">{m.task_count.toLocaleString()} 次</span>
                     </div>
+                    {m.tags && m.tags.length > 0 && (
+                      <div className="mt-2 flex flex-wrap gap-1">
+                        {m.tags.slice(0, 4).map((t) => {
+                          const active = selectedTags.includes(t);
+                          return (
+                            <button
+                              key={t}
+                              type="button"
+                              onClick={() => toggleTag(t)}
+                              className={cn(
+                                'rounded-md border px-1.5 py-0.5 text-[10px] transition-colors',
+                                active
+                                  ? 'border-zinc-200/40 bg-zinc-100 text-zinc-950'
+                                  : 'border-white/[0.06] bg-white/[0.02] text-zinc-500 hover:border-white/15 hover:text-zinc-300'
+                              )}
+                            >
+                              #{t}
+                            </button>
+                          );
+                        })}
+                      </div>
+                    )}
                   </div>
 
                   <div className="mt-4 flex items-center gap-1.5 border-t border-white/[0.05] pt-3">

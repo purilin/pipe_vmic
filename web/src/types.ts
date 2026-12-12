@@ -100,6 +100,8 @@ export interface VoiceModelInfo {
   title: string;
   description: string;
   author: string;
+  author_id?: string;
+  licensed?: boolean;
   languages: string[];
   tags: string[];
   task_count: number;

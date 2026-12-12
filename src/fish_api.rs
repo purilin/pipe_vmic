@@ -91,6 +91,10 @@ pub struct VoiceModelInfo {
     pub title: String,
     pub description: String,
     pub author: String,
+    #[serde(default)]
+    pub author_id: String,
+    #[serde(default)]
+    pub licensed: bool,
     pub languages: Vec<String>,
     pub tags: Vec<String>,
     pub task_count: u64,
@@ -101,6 +105,21 @@ pub struct VoiceModelInfo {
     pub default_text: String,
     pub samples: Vec<VoiceSample>,
     pub has_preview: bool,
+}
+
+#[derive(Debug, Clone, Default)]
+pub struct ModelListFilter {
+    pub title: String,
+    pub tags: Vec<String>,
+    pub self_only: bool,
+    pub language: String,
+    pub title_language: String,
+    pub visibility: String,
+    pub licensed: bool,
+    pub author_id: String,
+    pub sort_by: String,
+    pub page_number: u32,
+    pub page_size: u32,
 }
 
 impl VoiceModelInfo {
@@ -114,6 +133,13 @@ impl VoiceModelInfo {
             .and_then(|x| x.as_str())
             .unwrap_or("")
             .to_string();
+        let author_id = v
+            .get("author")
+            .and_then(|a| a.get("_id").or_else(|| a.get("id")))
+            .and_then(|x| x.as_str())
+            .unwrap_or("")
+            .to_string();
+        let licensed = v.get("licensed").and_then(|x| x.as_bool()).unwrap_or(false);
         let languages = v
             .get("languages")
             .and_then(|x| x.as_array())
@@ -140,6 +166,8 @@ impl VoiceModelInfo {
             title,
             description,
             author,
+            author_id,
+            licensed,
             languages,
             tags,
             task_count: v.get("task_count").and_then(|x| x.as_u64()).unwrap_or(0),
@@ -423,20 +451,70 @@ impl FishAudioClient {
         page_number: u32,
         page_size: u32,
     ) -> Result<(u64, Vec<VoiceModelInfo>)> {
+        self.list_models_filtered(&ModelListFilter {
+            title: title.to_string(),
+            self_only,
+            language: language.to_string(),
+            sort_by: sort_by.to_string(),
+            page_number,
+            page_size,
+            ..Default::default()
+        })
+        .await
+    }
+
+    pub async fn list_models_filtered(
+        &self,
+        filter: &ModelListFilter,
+    ) -> Result<(u64, Vec<VoiceModelInfo>)> {
         let key = self.require_key()?;
-        let mut qs = vec![
-            ("page_number", page_number.to_string()),
-            ("page_size", page_size.to_string()),
-            ("sort_by", sort_by.to_string()),
+        let sort = if filter.sort_by.trim().is_empty() {
+            "score"
+        } else {
+            filter.sort_by.trim()
+        };
+        let mut qs: Vec<(&str, String)> = vec![
+            ("page_number", filter.page_number.max(1).to_string()),
+            ("page_size", filter.page_size.clamp(1, 100).to_string()),
+            ("sort_by", sort.to_string()),
         ];
-        if !title.trim().is_empty() {
-            qs.push(("title", title.trim().to_string()));
+        if !filter.title.trim().is_empty() {
+            qs.push(("title", filter.title.trim().to_string()));
         }
-        if self_only {
+        for t in &filter.tags {
+            let clean = t.trim();
+            if !clean.is_empty() {
+                qs.push(("tag", clean.to_string()));
+            }
+        }
+        if filter.self_only {
             qs.push(("self", "true".into()));
+            if !filter.visibility.trim().is_empty() {
+                qs.push(("visibility", filter.visibility.trim().to_string()));
+            }
+        } else {
+            if filter.licensed {
+                qs.push(("licensed", "true".into()));
+            }
+            if !filter.author_id.trim().is_empty() {
+                qs.push(("author_id", filter.author_id.trim().to_string()));
+            }
         }
-        if !language.trim().is_empty() {
-            qs.push(("language", language.trim().to_string()));
+        if !filter.language.trim().is_empty() {
+            for lang in filter.language.split(',') {
+                let clean = lang.trim();
+                if !clean.is_empty() {
+                    qs.push(("language", clean.to_string()));
+                }
+            }
+        }
+        if !filter.title_language.trim().is_empty() {
+            for lang in filter.title_language.split(',') {
+                let clean = lang.trim();
+                if !clean.is_empty() {
+                    qs.push(("title_language", clean.to_string()));
+                }
+            }
         }
 
         let url = format!("{}/model", self.api_base);

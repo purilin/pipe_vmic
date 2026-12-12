@@ -67,15 +67,25 @@ export const api = {
 
   listModels: (params: {
     title?: string;
+    tags?: string[];
     self_only?: boolean;
     language?: string;
+    title_language?: string;
+    visibility?: string;
+    licensed?: boolean;
+    author_id?: string;
     sort_by?: string;
     page?: number;
   }) => {
     const q = new URLSearchParams();
     if (params.title) q.set('title', params.title);
+    if (params.tags && params.tags.length > 0) q.set('tag', params.tags.join(','));
     if (params.self_only) q.set('self_only', 'true');
     if (params.language) q.set('language', params.language);
+    if (params.title_language) q.set('title_language', params.title_language);
+    if (params.visibility) q.set('visibility', params.visibility);
+    if (params.licensed) q.set('licensed', 'true');
+    if (params.author_id) q.set('author_id', params.author_id);
     if (params.sort_by) q.set('sort_by', params.sort_by);
     if (params.page) q.set('page', String(params.page));
     return request<{ total: number; items: VoiceModelInfo[] }>(`/api/models?${q.toString()}`);
