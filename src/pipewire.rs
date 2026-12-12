@@ -10,6 +10,7 @@ struct PwVmicCtx {
     _private: [u8; 0],
 }
 
+#[allow(dead_code)]
 extern "C" {
     fn pw_vmic_create(
         node_name: *const c_char,
@@ -240,6 +241,7 @@ impl PipeWireVirtualMic {
         unsafe { pw_vmic_capture_stop(self.ctx) }
     }
 
+    #[allow(dead_code)]
     pub fn capture_clear(&self) {
         unsafe { pw_vmic_capture_clear(self.ctx) }
     }
@@ -255,6 +257,7 @@ impl PipeWireVirtualMic {
         unsafe { pw_vmic_get_capture_level(self.ctx) }
     }
 
+    #[allow(dead_code)]
     pub fn capture_is_running(&self) -> bool {
         unsafe { pw_vmic_capture_is_running(self.ctx) != 0 }
     }

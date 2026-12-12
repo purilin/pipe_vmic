@@ -14,7 +14,10 @@ fn main() {
         return;
     }
 
+    // Probe without emitting cargo:rustc-link-* yet so libpipewire-0.3 is linked
+    // AFTER static libpw_vmic.a (required by GNU ld.bfd with --as-needed).
     let pw = pkg_config::Config::new()
+        .cargo_metadata(false)
         .probe("libpipewire-0.3")
         .expect("Failed to find libpipewire-0.3 via pkg-config. Enter `nix develop` on NixOS or install pipewire-dev.");
 
@@ -25,6 +28,12 @@ fn main() {
     build.file("native/pw_vmic.c");
     build.compile("pw_vmic");
 
+    for path in &pw.link_paths {
+        println!("cargo:rustc-link-search=native={}", path.display());
+    }
+    for lib in &pw.libs {
+        println!("cargo:rustc-link-lib={lib}");
+    }
     println!("cargo:rustc-link-lib=m");
     println!("cargo:rustc-link-lib=pthread");
 }

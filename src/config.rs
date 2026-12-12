@@ -12,6 +12,7 @@ pub const TTS_MODELS: &[(&str, &str)] = &[
     ("s1", "S1 (旧版兼容)"),
 ];
 
+#[allow(dead_code)]
 pub const ASR_MODELS: &[(&str, &str)] = &[
     ("transcribe-2-pro", "Transcribe 2 Pro (推荐 · 热词/语种)"),
     ("transcribe-1-pro", "Transcribe 1 Pro (多说话人/长音频)"),
@@ -387,6 +388,7 @@ pub fn save_config(cfg: &AppConfig) -> Result<PathBuf> {
     Ok(path)
 }
 
+#[allow(dead_code)]
 pub fn save_config_to(cfg: &AppConfig, path: &Path) -> Result<()> {
     if let Some(parent) = path.parent() {
         fs::create_dir_all(parent)?;
