@@ -62,6 +62,7 @@ export interface AppConfig {
   wivrn_route_monitor_to_headset: boolean;
   web_port: number;
   stage_visual?: string;
+  theme?: string;
 
   presets: VoicePreset[];
   quick_phrases: string[];
@@ -334,4 +335,57 @@ export const EMOTION_TAGS: EmotionTagDef[] = [
   { tag: '[crowd laughing]', label: '人群大笑', category: 'special', aliases: ['crowd'] },
   { tag: '[break]', label: '短停顿', category: 'special', aliases: ['pause'], popular: true },
   { tag: '[long-break]', label: '长停顿', category: 'special', aliases: ['longpause'] },
+];
+
+export type ThemeId = 'obsidian' | 'sakura' | 'aurora' | 'amber' | 'violet' | 'forest';
+
+export const APP_THEMES: {
+  id: ThemeId;
+  label: string;
+  tag: string;
+  desc: string;
+  swatches: [string, string, string];
+}[] = [
+  {
+    id: 'obsidian',
+    label: '曜石暗夜',
+    tag: 'OBSIDIAN',
+    desc: '经典深黑录音棚质感，翡翠微光点缀',
+    swatches: ['#09090b', '#18181b', '#34d399'],
+  },
+  {
+    id: 'sakura',
+    label: '樱夜微光',
+    tag: 'SAKURA',
+    desc: '深莓紫夜底配柔雾樱花粉，软萌氛围感',
+    swatches: ['#110b15', '#211428', '#f472b6'],
+  },
+  {
+    id: 'aurora',
+    label: '极光青岚',
+    tag: 'AURORA',
+    desc: '深海墨蓝与冰青极光，清透科技感',
+    swatches: ['#071018', '#0e202e', '#22d3ee'],
+  },
+  {
+    id: 'violet',
+    label: '紫罗兰梦境',
+    tag: 'VIOLET',
+    desc: '深邃靛蓝夜空配薰衣草星雾高光',
+    swatches: ['#0c0a16', '#18142c', '#a78bfa'],
+  },
+  {
+    id: 'amber',
+    label: '琥珀胶片',
+    tag: 'AMBER',
+    desc: '暖调炭黑底色与复古暖金控制台灯光',
+    swatches: ['#110d09', '#211911', '#fbbf24'],
+  },
+  {
+    id: 'forest',
+    label: '森屿静谧',
+    tag: 'FOREST',
+    desc: '深松绿暗底与薄荷柔光，久看护眼',
+    swatches: ['#07110d', '#11241c', '#4ade80'],
+  },
 ];

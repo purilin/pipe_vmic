@@ -17,12 +17,14 @@ import {
   Sliders,
 } from 'lucide-react';
 import {
+  APP_THEMES,
   ASR_MODELS,
   STAGE_VISUALS,
   TTS_MODELS,
   type AiStylePreset,
   type AppConfig,
   type StageVisualId,
+  type ThemeId,
 } from '../types';
 import { cn, SectionCard, SegmentedControl, SliderRow, SpringSwitch, SPRING_SNAPPY } from './ui';
 
@@ -55,8 +57,8 @@ const NAV_ITEMS: { id: SettingsTab; label: string; desc: string; icon: React.Rea
   },
   {
     id: 'visual',
-    label: '舞台与视觉',
-    desc: '对话页 60fps 音频动效',
+    label: '主题与视觉',
+    desc: '配色主题与 60fps 舞台动效',
     icon: <Sparkles className="h-4 w-4" />,
   },
   {
@@ -343,7 +345,7 @@ export function SettingsView({ config, configPath, onSaveConfig }: SettingsViewP
               action={
                 <span className="inline-flex items-center gap-1 rounded-lg border border-violet-400/25 bg-violet-500/10 px-2 py-0.5 text-[11px] text-violet-300">
                   <Wand2 className="h-3 w-3" />
-                  Ctrl+K / /ai 触发
+                  Ctrl+A 生成 · Ctrl+Y 采用
                 </span>
               }
             >
@@ -643,10 +645,69 @@ export function SettingsView({ config, configPath, onSaveConfig }: SettingsViewP
           )}
 
           {section === 'visual' && (
-            <SectionCard
-              title="对话页主舞台动效"
-              subtitle="自定义对话界面中央区域的 60fps 实时音频可视化动效，点击即刻生效"
-            >
+            <>
+              <SectionCard
+                title="界面配色主题"
+                subtitle="点击即可实时切换全站主题配色与氛围光晕"
+              >
+                <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2 lg:grid-cols-3">
+                  {APP_THEMES.map((t) => {
+                    const currentTheme = (draft.theme || 'obsidian') as ThemeId;
+                    const active = currentTheme === t.id;
+                    return (
+                      <motion.button
+                        key={t.id}
+                        whileHover={{ y: -2 }}
+                        whileTap={{ scale: 0.98 }}
+                        type="button"
+                        onClick={() => {
+                          const next = { ...draft, theme: t.id };
+                          setDraft(next);
+                          document.documentElement.setAttribute('data-theme', t.id);
+                          onSaveConfig(next);
+                        }}
+                        className={cn(
+                          'group relative flex flex-col justify-between rounded-xl border p-3.5 text-left transition-all',
+                          active
+                            ? 'border-white/35 bg-white/[0.08] shadow-lg'
+                            : 'border-white/[0.07] bg-zinc-950/60 hover:border-white/20 hover:bg-white/[0.04]'
+                        )}
+                      >
+                        <div>
+                          <div className="flex items-center justify-between gap-2">
+                            <div className="flex items-center gap-1.5">
+                              {t.swatches.map((hex, i) => (
+                                <span
+                                  key={i}
+                                  style={{ backgroundColor: hex }}
+                                  className="h-3.5 w-3.5 rounded-full border border-white/20 shadow-sm"
+                                />
+                              ))}
+                            </div>
+                            {active ? (
+                              <span
+                                style={{ backgroundColor: `${t.swatches[2]}28`, color: t.swatches[2] }}
+                                className="inline-flex h-4 w-4 items-center justify-center rounded-full"
+                              >
+                                <Check className="h-2.5 w-2.5" />
+                              </span>
+                            ) : (
+                              <span className="font-mono text-[9px] text-zinc-600">{t.tag}</span>
+                            )}
+                          </div>
+                          <div className="mt-2.5 text-xs font-semibold text-zinc-100">{t.label}</div>
+                          <p className="mt-0.5 text-[11px] leading-relaxed text-zinc-500">{t.desc}</p>
+                        </div>
+                      </motion.button>
+                    );
+                  })}
+                </div>
+              </SectionCard>
+
+              <SectionCard
+                title="对话页主舞台动效"
+                subtitle="自定义对话界面中央区域的 60fps 实时音频可视化动效，点击即刻生效"
+              >
               <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2 lg:grid-cols-3">
                 {STAGE_VISUALS.map((vis) => {
                   const current = (draft.stage_visual || 'resonance') as StageVisualId;
@@ -688,6 +749,7 @@ export function SettingsView({ config, configPath, onSaveConfig }: SettingsViewP
                 })}
               </div>
             </SectionCard>
+            </>
           )}
 
           {section === 'system' && (

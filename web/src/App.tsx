@@ -79,6 +79,11 @@ export default function App() {
   };
 
   useEffect(() => {
+    const theme = config?.theme || 'obsidian';
+    document.documentElement.setAttribute('data-theme', theme);
+  }, [config?.theme]);
+
+  useEffect(() => {
     loadInitial();
 
     const proto = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
@@ -207,7 +212,7 @@ export default function App() {
       />
 
       {/* Minimalist Top Bar */}
-      <header className="sticky top-0 z-40 h-14 shrink-0 border-b border-white/[0.06] bg-[#09090b]/85 backdrop-blur-xl">
+      <header style={{ backgroundColor: "var(--app-header)" }} className="sticky top-0 z-40 h-14 shrink-0 border-b border-white/[0.06] backdrop-blur-xl transition-colors">
         <div className="mx-auto flex h-full max-w-[1440px] items-center justify-between gap-3 px-4">
           {/* Brand */}
           <div className="flex items-center gap-2.5">

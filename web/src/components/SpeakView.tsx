@@ -21,7 +21,7 @@ import {
   Trash2,
   Wand2,
   RefreshCw,
-  Undo2,
+  Check,
   X,
 } from 'lucide-react';
 import { toast } from 'sonner';
@@ -265,21 +265,19 @@ export function SpeakView({
 }: SpeakViewProps) {
   const [favoritedHistoryIds, setFavoritedHistoryIds] = useState<Set<number>>(new Set());
 
-  // AI Director state
-  const [aiMode, setAiMode] = useState(false);
+  // AI Director state (Ctrl+A generates preview above composer; Ctrl+Y confirms into composer)
   const [aiBusy, setAiBusy] = useState(false);
-  const [aiResultMeta, setAiResultMeta] = useState<{
+  const [aiCandidate, setAiCandidate] = useState<{
+    text: string;
     styleName: string;
-    lastInstruction: string;
-    lastOriginal: string;
-    lastMode: 'generate' | 'polish';
+    seq: number;
   } | null>(null);
-  const aiMetaRef = useRef(aiResultMeta);
-  aiMetaRef.current = aiResultMeta;
-  const aiModeRef = useRef(aiMode);
-  aiModeRef.current = aiMode;
-  const rerollFnRef = useRef<(() => void) | null>(null);
-  const restoreFnRef = useRef<(() => void) | null>(null);
+  const [confirmFlashSeq, setConfirmFlashSeq] = useState(0);
+  const aiGenSeqRef = useRef(0);
+  const aiCandidateRef = useRef(aiCandidate);
+  aiCandidateRef.current = aiCandidate;
+  const triggerAiGenerateRef = useRef<((overrideText?: string) => void) | null>(null);
+  const acceptAiCandidateRef = useRef<(() => void) | null>(null);
   const aiStyles = config.ai_styles ?? [];
   const activeStyleId = config.ai_active_style_id || aiStyles[0]?.id || 'cute';
   const activeStyleObj = aiStyles.find((st) => st.id === activeStyleId) ?? aiStyles[0];
@@ -623,32 +621,37 @@ export function SpeakView({
     editorRef.current?.focus();
 
     const onKeyDown = (e: KeyboardEvent) => {
-      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'k') {
-        e.preventDefault();
-        setAiMode((v) => !v);
-        requestAnimationFrame(() => editorRef.current?.focus());
-        return;
+      // Ctrl+A -> AI generate/re-roll candidate above composer (keeps your original input intact!)
+      if ((e.ctrlKey || e.metaKey) && !e.altKey && !e.shiftKey && e.key.toLowerCase() === 'a') {
+        const activeEl = document.activeElement as HTMLElement | null;
+        const inOtherInput =
+          activeEl &&
+          activeEl !== editorRef.current &&
+          (activeEl.tagName === 'INPUT' || activeEl.tagName === 'TEXTAREA');
+        if (!inOtherInput) {
+          const currentTxt = serializeEditor(editorRef.current).trim();
+          if (currentTxt) {
+            e.preventDefault();
+            triggerAiGenerateRef.current?.(currentTxt);
+            return;
+          }
+        }
       }
-      // Alt+R (or Ctrl+R while AI result review bar is open) -> 换一句 (regenerate)
+      // Ctrl+Y -> Accept AI candidate into composer with confirm flash animation
       if (
-        aiMetaRef.current &&
-        !aiModeRef.current &&
-        e.key.toLowerCase() === 'r' &&
-        (e.altKey || e.ctrlKey || e.metaKey)
+        (e.ctrlKey || e.metaKey) &&
+        !e.altKey &&
+        e.key.toLowerCase() === 'y' &&
+        aiCandidateRef.current
       ) {
         e.preventDefault();
-        rerollFnRef.current?.();
+        acceptAiCandidateRef.current?.();
         return;
       }
-      // Alt+Z while AI result review bar is open -> 还原原文
-      if (
-        aiMetaRef.current &&
-        !aiModeRef.current &&
-        e.altKey &&
-        e.key.toLowerCase() === 'z'
-      ) {
+      // Escape dismisses AI candidate preview card
+      if (e.key === 'Escape' && aiCandidateRef.current) {
         e.preventDefault();
-        restoreFnRef.current?.();
+        setAiCandidate(null);
         return;
       }
       if ((e.altKey && e.key.toLowerCase() === 'p') || (e.ctrlKey && e.key === ';')) {
@@ -697,27 +700,29 @@ export function SpeakView({
     return () => window.removeEventListener('keydown', onKeyDown);
   }, []);
 
-  const runAiDirector = async (
-    mode: 'generate' | 'polish',
-    instruction: string,
-    currentText: string
-  ) => {
+  const runAiPreview = async (rawInput?: string) => {
+    const txt = (rawInput ?? serializeEditor(editorRef.current)).trim();
+    if (!txt) {
+      toast.message('请先在输入框输入想表达的内容或描述，再按 Ctrl+A 生成');
+      return;
+    }
     if (aiBusy) return;
+    const cleanDesc = txt.replace(/^\/ai\s+/i, '').trim();
+    if (!cleanDesc) return;
+
     setAiBusy(true);
     try {
       const res = await api.aiGenerate({
-        instruction,
-        current_text: currentText,
+        instruction: cleanDesc,
+        current_text: '',
         style_id: activeStyleId,
-        mode,
+        mode: 'generate',
       });
-      loadTextIntoEditor(res.text);
-      setAiMode(false);
-      setAiResultMeta({
+      aiGenSeqRef.current += 1;
+      setAiCandidate({
+        text: res.text,
         styleName: res.style_name,
-        lastInstruction: instruction,
-        lastOriginal: currentText || instruction,
-        lastMode: mode,
+        seq: aiGenSeqRef.current,
       });
     } catch (err) {
       toast.error(err instanceof Error ? err.message : String(err));
@@ -726,42 +731,30 @@ export function SpeakView({
     }
   };
 
-  rerollFnRef.current = () => {
-    const meta = aiMetaRef.current;
-    if (!meta || aiBusy) return;
-    runAiDirector(
-      meta.lastMode,
-      meta.lastInstruction,
-      meta.lastMode === 'polish' ? meta.lastOriginal : ''
-    );
+  const acceptAiCandidate = () => {
+    const cand = aiCandidateRef.current;
+    if (!cand) return;
+    loadTextIntoEditor(cand.text);
+    setAiCandidate(null);
+    setConfirmFlashSeq((n) => n + 1);
   };
-  restoreFnRef.current = () => {
-    const meta = aiMetaRef.current;
-    if (!meta) return;
-    loadTextIntoEditor(meta.lastOriginal);
-    setAiResultMeta(null);
+
+  triggerAiGenerateRef.current = (txt?: string) => {
+    runAiPreview(txt);
   };
+  acceptAiCandidateRef.current = acceptAiCandidate;
 
   const handleSend = async (interrupt = false, overrideText?: string) => {
     const rawContent = (overrideText ?? serializeEditor(editorRef.current)).trim();
     if (!rawContent) return;
 
-    // Support `/ai <description>` inline shortcut in normal mode
+    // Support `/ai <description>` inline shortcut -> opens floating AI preview card
     if (!overrideText && /^\/ai\s+/i.test(rawContent)) {
-      const desc = rawContent.replace(/^\/ai\s+/i, '').trim();
-      if (desc) {
-        await runAiDirector('generate', desc, '');
-      }
+      await runAiPreview(rawContent);
       return;
     }
 
-    // If in AI Director mode, Enter generates the line into the editor instead of speaking directly
-    if (!overrideText && aiMode) {
-      await runAiDirector('generate', rawContent, '');
-      return;
-    }
-
-    setAiResultMeta(null);
+    setAiCandidate(null);
     const content = expandInlinePhonemes(rawContent);
     setSending(true);
     try {
@@ -1378,113 +1371,120 @@ export function SpeakView({
               )}
             </AnimatePresence>
 
-            {/* AI Generated Ready-to-Send Review Bar */}
+            {/* Floating AI Preview Card (Ctrl+A generates / re-rolls; Ctrl+Y pulls into composer!) */}
             <AnimatePresence>
-              {aiResultMeta && !aiMode && (
+              {(aiBusy || aiCandidate) && (
                 <motion.div
-                  initial={{ opacity: 0, y: 6 }}
-                  animate={{ opacity: 1, y: 0 }}
-                  exit={{ opacity: 0, y: 6 }}
+                  initial={{ opacity: 0, y: 12, scale: 0.97 }}
+                  animate={{ opacity: 1, y: 0, scale: 1 }}
+                  exit={{ opacity: 0, y: 10, scale: 0.96 }}
                   transition={SPRING_SNAPPY}
-                  className="mb-2 flex flex-wrap items-center justify-between gap-2 rounded-xl border border-violet-400/25 bg-violet-500/[0.08] px-3 py-1.5 text-[11px] text-violet-200 backdrop-blur-md"
+                  className="mb-2.5 overflow-hidden rounded-2xl border border-violet-400/30 bg-[#13121a]/95 shadow-2xl shadow-black/70 backdrop-blur-xl"
                 >
-                  <span className="flex items-center gap-1.5">
-                    <Wand2 className="h-3.5 w-3.5 text-violet-300" />
-                    已按「{aiResultMeta.styleName}」生成 · 可直接编辑或按 Enter 发送
-                  </span>
-                  <div className="flex items-center gap-1.5">
-                    <button
-                      type="button"
-                      disabled={aiBusy}
-                      onClick={() =>
-                        runAiDirector(
-                          aiResultMeta.lastMode,
-                          aiResultMeta.lastInstruction,
-                          aiResultMeta.lastMode === 'polish' ? aiResultMeta.lastOriginal : ''
-                        )
-                      }
-                      className="inline-flex items-center gap-1 rounded-lg border border-violet-400/30 bg-violet-500/15 px-2 py-0.5 text-[11px] text-violet-100 hover:bg-violet-500/25 disabled:opacity-40"
-                    >
-                      <RefreshCw className={cn('h-3 w-3', aiBusy && 'animate-spin')} />
-                      换一句 <span className="font-mono text-[10px] opacity-70">Alt+R</span>
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => {
-                        loadTextIntoEditor(aiResultMeta.lastOriginal);
-                        setAiResultMeta(null);
-                      }}
-                      className="inline-flex items-center gap-1 rounded-lg border border-white/10 bg-white/[0.04] px-2 py-0.5 text-[11px] text-zinc-300 hover:bg-white/[0.1]"
-                    >
-                      <Undo2 className="h-3 w-3" />
-                      还原 <span className="font-mono text-[10px] opacity-70">Alt+Z</span>
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => setAiResultMeta(null)}
-                      className="rounded-md p-0.5 text-zinc-400 hover:text-zinc-100"
-                    >
-                      <X className="h-3.5 w-3.5" />
-                    </button>
+                  {/* Top Progress / Accent Glow Hairline */}
+                  <div className={cn('h-[2px] w-full', aiBusy ? 'ai-shimmer-bar' : 'bg-gradient-to-r from-violet-500/40 via-fuchsia-400/50 to-emerald-400/40')} />
+
+                  <div className="p-3">
+                    <div className="mb-2 flex items-center justify-between gap-2 text-[11px]">
+                      <span className="inline-flex items-center gap-1.5 font-medium text-violet-200">
+                        <Wand2 className={cn('h-3.5 w-3.5 text-violet-300', aiBusy && 'animate-spin')} />
+                        {aiBusy
+                          ? `正在按「${activeStyleObj?.name || '软萌可爱'}」构思台词...`
+                          : `AI 建议 #${aiCandidate?.seq ?? 1}`}
+                      </span>
+                      <div className="flex items-center gap-1.5">
+                        {aiStyles.length > 0 && (
+                          <select
+                            value={activeStyleId}
+                            onChange={(e) =>
+                              onSaveConfig({ ...config, ai_active_style_id: e.target.value }, true)
+                            }
+                            title="切换 AI 风格预设"
+                            className="rounded-lg border border-white/[0.08] bg-zinc-950/90 px-2 py-0.5 text-[10px] text-zinc-300 outline-none hover:border-violet-400/35"
+                          >
+                            {aiStyles.map((st) => (
+                              <option key={st.id} value={st.id}>
+                                {st.name}
+                              </option>
+                            ))}
+                          </select>
+                        )}
+                        <button
+                          type="button"
+                          onClick={() => setAiCandidate(null)}
+                          title="关闭预览 (Esc)"
+                          className="rounded-md p-0.5 text-zinc-500 transition-colors hover:bg-white/[0.08] hover:text-zinc-200"
+                        >
+                          <X className="h-3.5 w-3.5" />
+                        </button>
+                      </div>
+                    </div>
+
+                    {aiBusy && !aiCandidate ? (
+                      <div className="space-y-2 py-1">
+                        <div className="ai-shimmer-bar h-3.5 w-4/5 rounded-md" />
+                        <div className="ai-shimmer-bar h-3.5 w-3/5 rounded-md" />
+                      </div>
+                    ) : (
+                      <AnimatePresence mode="wait">
+                        <motion.div
+                          key={aiCandidate?.seq ?? 0}
+                          initial={{ opacity: 0, y: 4, filter: 'blur(4px)' }}
+                          animate={{ opacity: aiBusy ? 0.45 : 1, y: 0, filter: 'blur(0px)' }}
+                          exit={{ opacity: 0, y: -4 }}
+                          transition={{ duration: 0.22, ease: [0.22, 1, 0.36, 1] }}
+                          className="rounded-xl border border-white/[0.06] bg-white/[0.025] px-3 py-2 text-[13.5px] leading-relaxed text-zinc-100"
+                        >
+                          {aiCandidate && <RichSpeechText text={aiCandidate.text} />}
+                        </motion.div>
+                      </AnimatePresence>
+                    )}
+
+                    {aiCandidate && (
+                      <div className="mt-2.5 flex items-center justify-between gap-2 text-[11px]">
+                        <span className="text-[10px] text-zinc-500">
+                          原描述仍保留在输入框，连按 <span className="font-mono text-zinc-300">Ctrl+A</span> 可继续换一句
+                        </span>
+                        <div className="flex shrink-0 items-center gap-1.5">
+                          <motion.button
+                            whileTap={{ scale: 0.95 }}
+                            type="button"
+                            disabled={aiBusy}
+                            onClick={() => runAiPreview()}
+                            className="inline-flex items-center gap-1 rounded-lg border border-white/10 bg-white/[0.04] px-2.5 py-1 text-[11px] text-zinc-200 transition-colors hover:bg-white/[0.1] disabled:opacity-40"
+                          >
+                            <RefreshCw className={cn('h-3 w-3', aiBusy && 'animate-spin')} />
+                            再来一条 <span className="font-mono text-[10px] text-zinc-400">Ctrl+A</span>
+                          </motion.button>
+                          <motion.button
+                            whileTap={{ scale: 0.95 }}
+                            type="button"
+                            onClick={acceptAiCandidate}
+                            className="inline-flex items-center gap-1 rounded-lg bg-violet-500 px-3 py-1 text-[11px] font-semibold text-white shadow-md shadow-violet-500/25 transition-colors hover:bg-violet-400"
+                          >
+                            <Check className="h-3.5 w-3.5" />
+                            采用 <span className="font-mono text-[10px] opacity-85">Ctrl+Y</span>
+                          </motion.button>
+                        </div>
+                      </div>
+                    )}
                   </div>
                 </motion.div>
               )}
             </AnimatePresence>
 
-            {/* Composer Dock Card */}
-            <div
-              className={cn(
-                'rounded-2xl border bg-[#111114]/95 p-3.5 shadow-2xl shadow-black/60 backdrop-blur-xl transition-colors',
-                aiMode
-                  ? 'border-violet-400/45 ring-1 ring-violet-500/25'
-                  : 'border-white/[0.1]'
+            {/* Composer Dock Card (with non-remounting confirm flash ring when Ctrl+Y accepts AI candidate) */}
+            <div className="relative rounded-2xl border border-white/[0.1] bg-[#111114]/95 p-3.5 shadow-2xl shadow-black/60 backdrop-blur-xl transition-colors">
+              {confirmFlashSeq > 0 && (
+                <div
+                  key={`confirm-ring-${confirmFlashSeq}`}
+                  className="composer-confirm-flash pointer-events-none absolute inset-0 rounded-2xl border border-transparent"
+                />
               )}
-            >
-              {aiMode && (
-                <div className="mb-2 flex flex-wrap items-center justify-between gap-2 border-b border-violet-400/15 pb-2 text-[11px]">
-                  <span className="inline-flex items-center gap-1.5 font-medium text-violet-300">
-                    <Wand2 className="h-3.5 w-3.5" />
-                    AI 台词导演 · 回车生成台词（不自动发送）
-                  </span>
-                  <div className="flex items-center gap-2">
-                    {aiStyles.length > 0 && (
-                      <select
-                        value={activeStyleId}
-                        onChange={(e) =>
-                          onSaveConfig({ ...config, ai_active_style_id: e.target.value }, true)
-                        }
-                        className="rounded-lg border border-violet-400/25 bg-zinc-950 px-2 py-0.5 text-[11px] text-violet-200 outline-none"
-                      >
-                        {aiStyles.map((st) => (
-                          <option key={st.id} value={st.id}>
-                            风格：{st.name}
-                          </option>
-                        ))}
-                      </select>
-                    )}
-                    <button
-                      type="button"
-                      onClick={() => setAiMode(false)}
-                      className="text-[10px] text-zinc-500 hover:text-zinc-200"
-                    >
-                      Esc 退出
-                    </button>
-                  </div>
-                </div>
-              )}
-
               <div className="relative min-h-[54px] max-h-40 overflow-y-auto px-1">
                 {!hasContent && (
                   <div className="pointer-events-none absolute inset-0 px-1 text-[15px] leading-relaxed text-zinc-600 select-none">
-                    {aiMode ? (
-                      <>
-                        描述你想表达的内容和语气（如：有点委屈地催他快上号）· Enter 生成台词
-                      </>
-                    ) : (
-                      <>
-                        直接打字说话 · 敲 <span className="font-mono text-zinc-400">/</span> 插入语气或注音 · <span className="font-mono text-zinc-400">/ai</span> 或 Ctrl+K 呼出 AI
-                      </>
-                    )}
+                    直接打字说话 · <span className="font-mono text-zinc-400">/</span> 语气与注音 · <span className="font-mono text-zinc-400">Ctrl+A</span> AI 生成 · <span className="font-mono text-zinc-400">Ctrl+Y</span> 采用
                   </div>
                 )}
                 <div
@@ -1593,12 +1593,6 @@ export function SpeakView({
                           }
                         }
                       }
-                    }
-
-                    if (e.key === 'Escape' && aiMode) {
-                      e.preventDefault();
-                      setAiMode(false);
-                      return;
                     }
 
                     if (e.key === 'Enter' && !e.shiftKey) {
@@ -1712,40 +1706,23 @@ export function SpeakView({
 
                   <span className="mx-0.5 h-3.5 w-px shrink-0 bg-white/[0.08]" />
 
-                  {/* AI Director Mode Toggle */}
-                  <button
+                  {/* AI Director Instant Preview Button (Ctrl+A) */}
+                  <motion.button
+                    whileTap={{ scale: 0.95 }}
                     type="button"
-                    title={`AI 台词导演 (Ctrl+K) · 当前风格：${activeStyleObj?.name || '软萌可爱'}`}
-                    onClick={() => {
-                      setAiMode((v) => !v);
-                      requestAnimationFrame(() => editorRef.current?.focus());
-                    }}
+                    disabled={aiBusy}
+                    title={`AI 生成预览 (Ctrl+A) · 当前风格：${activeStyleObj?.name || '软萌可爱'} · Ctrl+Y 采用`}
+                    onClick={() => runAiPreview()}
                     className={cn(
-                      'inline-flex shrink-0 items-center gap-1 rounded-lg border px-2.5 py-1.5 text-[11px] font-medium whitespace-nowrap transition-colors',
-                      aiMode
+                      'inline-flex shrink-0 items-center gap-1 rounded-lg border px-2.5 py-1.5 text-[11px] font-medium whitespace-nowrap transition-colors disabled:opacity-50',
+                      aiCandidate || aiBusy
                         ? 'border-violet-400/55 bg-violet-500/20 text-violet-200'
                         : 'border-violet-400/20 bg-violet-500/[0.06] text-violet-300/90 hover:bg-violet-500/15'
                     )}
                   >
                     <Wand2 className={cn('h-3.5 w-3.5', aiBusy && 'animate-spin')} />
-                    {aiBusy ? '生成中' : 'AI 导演'}
-                  </button>
-
-                  {!aiMode && hasContent && (
-                    <button
-                      type="button"
-                      disabled={aiBusy}
-                      title={`按「${activeStyleObj?.name || '软萌可爱'}」润色当前内容并添加情绪标签`}
-                      onClick={() => {
-                        const txt = serializeEditor(editorRef.current).trim();
-                        if (txt) runAiDirector('polish', '', txt);
-                      }}
-                      className="inline-flex shrink-0 items-center gap-1 rounded-lg border border-violet-400/25 bg-violet-500/10 px-2 py-1.5 text-[11px] text-violet-200 whitespace-nowrap transition-colors hover:bg-violet-500/20 disabled:opacity-40"
-                    >
-                      <Sparkles className="h-3 w-3" />
-                      润色
-                    </button>
-                  )}
+                    {aiBusy ? '生成中...' : 'AI 生成'}
+                  </motion.button>
                 </div>
 
                 <div className="flex shrink-0 items-center gap-1.5">
@@ -1765,8 +1742,8 @@ export function SpeakView({
                     onClick={() => handleSend(false)}
                     className="inline-flex shrink-0 items-center gap-1.5 rounded-lg bg-zinc-100 px-3.5 py-1.5 text-xs font-semibold text-zinc-950 whitespace-nowrap transition-all hover:bg-white disabled:cursor-not-allowed disabled:opacity-35"
                   >
-                    {aiMode ? <Wand2 className="h-3.5 w-3.5" /> : <Send className="h-3.5 w-3.5" />}
-                    {aiMode ? (aiBusy ? '生成中' : '生成台词') : '发送'}
+                    <Send className="h-3.5 w-3.5" />
+                    发送
                   </motion.button>
                 </div>
               </div>

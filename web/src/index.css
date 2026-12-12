@@ -2,14 +2,70 @@
 @tailwind components;
 @tailwind utilities;
 
+:root,
+:root[data-theme='obsidian'] {
+  --app-bg: #09090b;
+  --app-header: rgba(9, 9, 11, 0.84);
+  --app-glow-top: rgba(52, 211, 153, 0.06);
+  --app-glow-side: rgba(255, 255, 255, 0.03);
+  --app-accent: #34d399;
+  --app-accent-rgb: 52, 211, 153;
+}
+
+:root[data-theme='sakura'] {
+  --app-bg: #110b15;
+  --app-header: rgba(17, 11, 21, 0.84);
+  --app-glow-top: rgba(244, 114, 182, 0.12);
+  --app-glow-side: rgba(192, 132, 252, 0.07);
+  --app-accent: #f472b6;
+  --app-accent-rgb: 244, 114, 182;
+}
+
+:root[data-theme='aurora'] {
+  --app-bg: #071018;
+  --app-header: rgba(7, 16, 24, 0.84);
+  --app-glow-top: rgba(34, 211, 238, 0.11);
+  --app-glow-side: rgba(56, 189, 248, 0.06);
+  --app-accent: #22d3ee;
+  --app-accent-rgb: 34, 211, 238;
+}
+
+:root[data-theme='violet'] {
+  --app-bg: #0c0a16;
+  --app-header: rgba(12, 10, 22, 0.84);
+  --app-glow-top: rgba(167, 139, 250, 0.13);
+  --app-glow-side: rgba(129, 140, 248, 0.07);
+  --app-accent: #a78bfa;
+  --app-accent-rgb: 167, 139, 250;
+}
+
+:root[data-theme='amber'] {
+  --app-bg: #110d09;
+  --app-header: rgba(17, 13, 9, 0.85);
+  --app-glow-top: rgba(251, 191, 36, 0.10);
+  --app-glow-side: rgba(245, 158, 11, 0.05);
+  --app-accent: #fbbf24;
+  --app-accent-rgb: 251, 191, 36;
+}
+
+:root[data-theme='forest'] {
+  --app-bg: #07110d;
+  --app-header: rgba(7, 17, 13, 0.85);
+  --app-glow-top: rgba(74, 222, 128, 0.10);
+  --app-glow-side: rgba(16, 185, 129, 0.05);
+  --app-accent: #4ade80;
+  --app-accent-rgb: 74, 222, 128;
+}
+
 @layer base {
   html,
   body,
   #root {
     height: 100%;
-    background-color: #09090b;
+    background-color: var(--app-bg);
     color: #fafafa;
     color-scheme: dark;
+    transition: background-color 0.35s ease;
   }
 
   select option {
@@ -34,6 +90,14 @@
   }
 }
 
+.no-scrollbar::-webkit-scrollbar {
+  display: none;
+}
+.no-scrollbar {
+  -ms-overflow-style: none;
+  scrollbar-width: none;
+}
+
 /* Custom minimalist range input */
 input[type='range'].studio-range {
   -webkit-appearance: none;
@@ -51,21 +115,64 @@ input[type='range'].studio-range::-webkit-slider-thumb {
   height: 14px;
   border-radius: 9999px;
   background: #fafafa;
-  border: 2px solid #09090b;
-  box-shadow: 0 1px 4px rgba(0, 0, 0, 0.55);
+  border: 2px solid var(--app-bg);
+  box-shadow: 0 1px 6px rgba(var(--app-accent-rgb), 0.45);
   cursor: pointer;
   transition: transform 0.15s cubic-bezier(0.22, 1, 0.36, 1);
 }
 
 input[type='range'].studio-range::-webkit-slider-thumb:hover {
-  transform: scale(1.18);
+  transform: scale(1.2);
 }
 
-/* Hairline ambient grid backdrop */
+/* Theme-reactive ambient grid backdrop */
 .studio-grid-bg {
+  background-color: var(--app-bg);
   background-image:
-    radial-gradient(circle at 50% -10%, rgba(255, 255, 255, 0.045), transparent 55%),
+    radial-gradient(ellipse 75% 45% at 50% -5%, var(--app-glow-top), transparent 65%),
+    radial-gradient(circle at 88% 82%, var(--app-glow-side), transparent 48%),
     linear-gradient(to right, rgba(255, 255, 255, 0.022) 1px, transparent 1px),
     linear-gradient(to bottom, rgba(255, 255, 255, 0.022) 1px, transparent 1px);
-  background-size: 100% 100%, 48px 48px, 48px 48px;
+  background-size: 100% 100%, 100% 100%, 48px 48px, 48px 48px;
+  transition: background-color 0.35s ease;
+}
+
+/* AI Generating Shimmer Sweep */
+@keyframes aiShimmer {
+  0% {
+    background-position: -200% 0;
+  }
+  100% {
+    background-position: 200% 0;
+  }
+}
+
+.ai-shimmer-bar {
+  background: linear-gradient(
+    90deg,
+    rgba(255, 255, 255, 0.03) 0%,
+    rgba(var(--app-accent-rgb), 0.22) 50%,
+    rgba(255, 255, 255, 0.03) 100%
+  );
+  background-size: 200% 100%;
+  animation: aiShimmer 1.35s ease-in-out infinite;
+}
+
+/* Crisp neon pulse flash when Ctrl+Y confirms an AI candidate into the composer */
+@keyframes confirmRingFlash {
+  0% {
+    box-shadow: 0 0 0 0 rgba(var(--app-accent-rgb), 0.65), 0 18px 45px rgba(0, 0, 0, 0.6);
+    border-color: rgba(var(--app-accent-rgb), 0.85);
+  }
+  50% {
+    box-shadow: 0 0 0 6px rgba(var(--app-accent-rgb), 0.16), 0 18px 45px rgba(0, 0, 0, 0.6);
+    border-color: rgba(var(--app-accent-rgb), 0.55);
+  }
+  100% {
+    box-shadow: 0 0 0 0 rgba(var(--app-accent-rgb), 0), 0 18px 45px rgba(0, 0, 0, 0.6);
+  }
+}
+
+.composer-confirm-flash {
+  animation: confirmRingFlash 0.55s cubic-bezier(0.22, 1, 0.36, 1);
 }
