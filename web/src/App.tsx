@@ -36,6 +36,7 @@ export default function App() {
   const [history, setHistory] = useState<SpeechRecord[]>([]);
   const [statusText, setStatusText] = useState('');
   const [credit, setCredit] = useState<number | null>(null);
+  const [previewingId, setPreviewingId] = useState<string | null>(null);
 
   const [telemetry, setTelemetry] = useState<TelemetryState>({
     connected: false,
@@ -84,6 +85,7 @@ export default function App() {
       };
       ws.onclose = () => {
         setTelemetry((prev) => ({ ...prev, connected: false }));
+        setPreviewingId(null);
         if (alive) {
           reconnectTimer = window.setTimeout(connect, 1500);
         }
@@ -105,6 +107,8 @@ export default function App() {
             });
           } else if (msg.type === 'status') {
             setStatusText(msg.text || '');
+          } else if (msg.type === 'preview') {
+            setPreviewingId(msg.model_id ?? null);
           } else if (msg.type === 'history' && msg.record) {
             setHistory((prev) => [...prev.slice(-99), msg.record]);
           } else if (msg.type === 'toast' && msg.message) {
@@ -158,7 +162,7 @@ export default function App() {
 
       {/* Minimalist Top Bar */}
       <header className="sticky top-0 z-40 border-b border-white/[0.06] bg-[#09090b]/80 backdrop-blur-xl">
-        <div className="mx-auto flex h-14 max-w-6xl items-center justify-between gap-3 px-4">
+        <div className="mx-auto flex h-14 max-w-5xl items-center justify-between gap-3 px-4">
           {/* Brand */}
           <div className="flex items-center gap-2.5">
             <div className="flex h-7 w-7 items-center justify-center rounded-lg border border-white/15 bg-zinc-900">
@@ -166,7 +170,7 @@ export default function App() {
             </div>
             <div className="leading-tight">
               <div className="flex items-center gap-1.5 text-xs font-semibold tracking-tight text-zinc-100">
-                pipe_vmic
+                pipe-vmic
                 <span className="font-mono text-[10px] font-normal text-zinc-500">v{version}</span>
               </div>
               <div className="flex items-center gap-1.5 font-mono text-[10px] text-zinc-500">
@@ -258,9 +262,9 @@ export default function App() {
       </header>
 
       {/* Main Content with AnimatePresence page transition */}
-      <main className="mx-auto max-w-6xl px-4 py-6">
+      <main className="mx-auto max-w-5xl px-4 py-6">
         {!config ? (
-          <div className="py-24 text-center text-xs text-zinc-500">正在加载 pipe_vmic 配置...</div>
+          <div className="py-24 text-center text-xs text-zinc-500">正在加载 pipe-vmic 配置...</div>
         ) : (
           <AnimatePresence mode="wait">
             <motion.div
@@ -279,7 +283,13 @@ export default function App() {
                   onSaveConfig={handleSaveConfig}
                 />
               )}
-              {tab === 'voices' && <VoicesView config={config} onSaveConfig={handleSaveConfig} />}
+              {tab === 'voices' && (
+                <VoicesView
+                  config={config}
+                  previewingId={previewingId}
+                  onSaveConfig={handleSaveConfig}
+                />
+              )}
               {tab === 'vr' && <VrRoutingView telemetry={telemetry} />}
               {tab === 'settings' && (
                 <SettingsView

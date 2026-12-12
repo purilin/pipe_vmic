@@ -291,7 +291,8 @@ async fn post_preview_model(
 ) -> Json<serde_json::Value> {
     let eng = Arc::clone(&engine);
     tokio::spawn(async move {
-        if let Err(e) = eng.preview_model(&model, false).await {
+        if let Err(e) = eng.preview_model(&model, true).await {
+            let _ = eng.events.send(EngineEvent::Preview { model_id: None });
             let _ = eng.events.send(EngineEvent::Toast {
                 message: format!("试听失败: {e}"),
                 kind: "error".into(),

@@ -43,23 +43,57 @@ fn render_rich_spans(text: &str) -> Vec<Span<'static>> {
     let mut spans: Vec<Span<'static>> = Vec::new();
     let mut rest = expanded.as_str();
     while !rest.is_empty() {
-        if let Some(pos) = rest.find("<|phoneme_start|>") {
-            if pos > 0 {
-                spans.push(Span::raw(rest[..pos].to_string()));
+        let p_pos = rest.find("<|phoneme_start|>");
+        let e_pos = rest.find('[');
+        match (p_pos, e_pos) {
+            (Some(p), e) if e.map_or(true, |ev| p < ev) => {
+                if p > 0 {
+                    spans.push(Span::raw(rest[..p].to_string()));
+                }
+                let after = &rest[p + "<|phoneme_start|>".len()..];
+                if let Some(end_p) = after.find("<|phoneme_end|>") {
+                    let py = after[..end_p].trim();
+                    spans.push(Span::styled(
+                        format!(" ‹{py}› "),
+                        Style::default().fg(Color::Yellow).add_modifier(Modifier::BOLD),
+                    ));
+                    rest = &after[end_p + "<|phoneme_end|>".len()..];
+                    continue;
+                }
+                spans.push(Span::raw(rest.to_string()));
+                break;
             }
-            let after_start = &rest[pos + "<|phoneme_start|>".len()..];
-            if let Some(end_pos) = after_start.find("<|phoneme_end|>") {
-                let py = after_start[..end_pos].trim();
-                spans.push(Span::styled(
-                    format!(" ‹{py}› "),
-                    Style::default().fg(Color::Yellow).add_modifier(Modifier::BOLD),
-                ));
-                rest = &after_start[end_pos + "<|phoneme_end|>".len()..];
-                continue;
+            (_, Some(e)) => {
+                if e > 0 {
+                    spans.push(Span::raw(rest[..e].to_string()));
+                }
+                let after = &rest[e + 1..];
+                if let Some(end_e) = after.find(']') {
+                    let tag = after[..end_e].trim();
+                    let cn = match tag {
+                        "laugh" => "笑声",
+                        "whisper" => "耳语",
+                        "sigh" => "叹气",
+                        "excited" => "兴奋",
+                        "sad" => "低落",
+                        "calm" => "平静",
+                        other => other,
+                    };
+                    spans.push(Span::styled(
+                        format!(" 「{cn}」 "),
+                        Style::default().fg(Color::Green).add_modifier(Modifier::BOLD),
+                    ));
+                    rest = &after[end_e + 1..];
+                    continue;
+                }
+                spans.push(Span::raw(rest.to_string()));
+                break;
+            }
+            _ => {
+                spans.push(Span::raw(rest.to_string()));
+                break;
             }
         }
-        spans.push(Span::raw(rest.to_string()));
-        break;
     }
     spans
 }
@@ -211,6 +245,11 @@ pub async fn run_tui(engine: Arc<FishVMicEngine>, enable_wivrn: bool) -> Result<
                     }
                 }
                 EngineEvent::ConfigUpdated => {}
+                EngineEvent::Preview { model_id } => {
+                    if model_id.is_none() && state.busy_text.contains("试听") {
+                        state.busy_text.clear();
+                    }
+                }
             }
         }
 
@@ -810,11 +849,12 @@ fn draw_ui(f: &mut Frame, engine: &FishVMicEngine, state: &TuiState) {
     } else {
         Color::Cyan
     };
-    let composer = Paragraph::new(Line::from(vec![
+    let mut comp_spans = vec![
         Span::styled("› ", Style::default().fg(border_col).add_modifier(Modifier::BOLD)),
-        Span::raw(&state.input),
-        Span::styled("▌", Style::default().fg(Color::DarkGray)),
-    ]))
+    ];
+    comp_spans.extend(render_rich_spans(&state.input));
+    comp_spans.push(Span::styled("▌", Style::default().fg(Color::DarkGray)));
+    let composer = Paragraph::new(Line::from(comp_spans))
     .block(
         Block::default()
             .borders(Borders::ALL)

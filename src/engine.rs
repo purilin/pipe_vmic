@@ -32,6 +32,7 @@ pub enum EngineEvent {
     Toast { message: String, kind: String },
     Stt { text: String, auto_sent: bool },
     ConfigUpdated,
+    Preview { model_id: Option<String> },
 }
 
 pub fn expand_inline_phonemes(raw: &str) -> String {
@@ -175,6 +176,7 @@ impl FishVMicEngine {
     pub fn stop_preview(&self) {
         self.cancel_preview.store(true, Ordering::Relaxed);
         self.vmic.clear_monitor();
+        let _ = self.events.send(EngineEvent::Preview { model_id: None });
     }
 
     pub fn play_test_tone(&self, duration_s: f64, wait_drain: bool) {
@@ -375,35 +377,47 @@ impl FishVMicEngine {
             model.clone()
         };
 
-        if let Some(sample) = target.samples.iter().find(|s| !s.audio.is_empty()) {
-            let _ = self.events.send(EngineEvent::Toast {
-                message: format!("▶ 下载并试听官方样本: {}", target.title),
-                kind: "info".into(),
-            });
-            let audio_bytes = client.download_sample_audio(&sample.audio).await?;
+        let _ = self.events.send(EngineEvent::Preview {
+            model_id: Some(target.id.clone()),
+        });
+
+        // Try official sample audio URLs first (zero API credit); if any fails (e.g. 403/404 or decode error),
+        // gracefully fall back to s3-pro-free below instead of failing silently.
+        for sample in target.samples.iter().filter(|s| !s.audio.is_empty()) {
             if self.cancel_preview.load(Ordering::Relaxed) {
+                let _ = self.events.send(EngineEvent::Preview { model_id: None });
                 return Ok("已取消试听".into());
             }
-            let rate = self.vmic.sample_rate;
-            let ch = self.vmic.channels;
-            let pcm = tokio::task::spawn_blocking(move || decode_audio_to_pcm_s16(&audio_bytes, rate, ch))
-                .await??;
-            if self.cancel_preview.load(Ordering::Relaxed) {
-                return Ok("已取消试听".into());
-            }
-            let vmic = Arc::clone(&self.vmic);
-            tokio::task::spawn_blocking(move || {
-                vmic.write_monitor_only_pcm_s16(&pcm, rate, ch);
-                if wait_drain {
-                    vmic.wait_until_monitor_drained(45.0);
+            if let Ok(audio_bytes) = client.download_sample_audio(&sample.audio).await {
+                if self.cancel_preview.load(Ordering::Relaxed) {
+                    let _ = self.events.send(EngineEvent::Preview { model_id: None });
+                    return Ok("已取消试听".into());
                 }
-            })
-            .await?;
-            return Ok(if sample.text.is_empty() {
-                target.title
-            } else {
-                sample.text.clone()
-            });
+                let rate = self.vmic.sample_rate;
+                let ch = self.vmic.channels;
+                if let Ok(Ok(pcm)) = tokio::task::spawn_blocking(move || {
+                    decode_audio_to_pcm_s16(&audio_bytes, rate, ch)
+                })
+                .await
+                {
+                    if !pcm.is_empty() {
+                        let vmic = Arc::clone(&self.vmic);
+                        let _ = tokio::task::spawn_blocking(move || {
+                            vmic.write_monitor_only_pcm_s16(&pcm, rate, ch);
+                            if wait_drain {
+                                vmic.wait_until_monitor_drained(45.0);
+                            }
+                        })
+                        .await;
+                        let _ = self.events.send(EngineEvent::Preview { model_id: None });
+                        return Ok(if sample.text.is_empty() {
+                            target.title
+                        } else {
+                            sample.text.clone()
+                        });
+                    }
+                }
+            }
         }
 
         // Fallback: s3-pro-free -> monitor only
@@ -447,6 +461,7 @@ impl FishVMicEngine {
             let vmic = Arc::clone(&self.vmic);
             tokio::task::spawn_blocking(move || vmic.wait_until_monitor_drained(45.0)).await?;
         }
+        let _ = self.events.send(EngineEvent::Preview { model_id: None });
         Ok(test_text)
     }
 

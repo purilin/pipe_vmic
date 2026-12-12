@@ -20,10 +20,11 @@ import { cn, EqualizerBars, SegmentedControl, SPRING_GENTLE, SPRING_SNAPPY } fro
 
 interface VoicesViewProps {
   config: AppConfig;
+  previewingId: string | null;
   onSaveConfig: (next: AppConfig, silent?: boolean) => Promise<void>;
 }
 
-export function VoicesView({ config, onSaveConfig }: VoicesViewProps) {
+export function VoicesView({ config, previewingId, onSaveConfig }: VoicesViewProps) {
   const [query, setQuery] = useState('');
   const [language, setLanguage] = useState('');
   const [sortBy, setSortBy] = useState<'task_count' | 'created_at'>('task_count');
@@ -32,7 +33,6 @@ export function VoicesView({ config, onSaveConfig }: VoicesViewProps) {
   const [total, setTotal] = useState(0);
   const [models, setModels] = useState<VoiceModelInfo[]>([]);
   const [loading, setLoading] = useState(false);
-  const [playingId, setPlayingId] = useState<string | null>(null);
 
   // Import by URL / ID
   const [importInput, setImportInput] = useState('');
@@ -87,17 +87,13 @@ export function VoicesView({ config, onSaveConfig }: VoicesViewProps) {
   };
 
   const handlePreview = async (m: VoiceModelInfo) => {
-    if (playingId === m.id) {
+    if (previewingId === m.id) {
       await api.stopPreview();
-      setPlayingId(null);
       return;
     }
-    setPlayingId(m.id);
     try {
       await api.previewModel(m);
-      toast.message(`免费耳机试听：${m.title}`, { description: '仅输出到本地耳机，不消耗额度' });
     } catch (e) {
-      setPlayingId(null);
       toast.error(e instanceof Error ? e.message : String(e));
     }
   };
@@ -268,7 +264,7 @@ export function VoicesView({ config, onSaveConfig }: VoicesViewProps) {
           </button>
           <span className="ml-auto flex items-center gap-1 text-[11px] text-zinc-500">
             <Headphones className="h-3 w-3" />
-            试听仅走本地耳机 · 0 消耗
+            优先播放官方样本，不可用时自动用 s3-pro-free 免费试听（仅耳机）
           </span>
         </div>
       </div>
@@ -292,7 +288,7 @@ export function VoicesView({ config, onSaveConfig }: VoicesViewProps) {
           <AnimatePresence mode="popLayout">
             {models.map((m, idx) => {
               const isSelected = config.reference_id === m.id;
-              const isPlaying = playingId === m.id;
+              const isPlaying = previewingId === m.id;
               return (
                 <motion.div
                   key={m.id}
@@ -335,10 +331,9 @@ export function VoicesView({ config, onSaveConfig }: VoicesViewProps) {
                     <motion.button
                       whileTap={{ scale: 0.95 }}
                       type="button"
-                      disabled={!m.has_preview}
                       onClick={() => handlePreview(m)}
                       className={cn(
-                        'inline-flex items-center gap-1.5 rounded-lg border px-2.5 py-1.5 text-[11px] font-medium transition-colors disabled:opacity-35',
+                        'inline-flex items-center gap-1.5 rounded-lg border px-2.5 py-1.5 text-[11px] font-medium transition-colors',
                         isPlaying
                           ? 'border-emerald-500/40 bg-emerald-500/15 text-emerald-300'
                           : 'border-white/[0.08] bg-white/[0.03] text-zinc-300 hover:bg-white/[0.08]'
