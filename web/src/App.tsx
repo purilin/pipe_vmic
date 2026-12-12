@@ -14,7 +14,7 @@ import {
 import { Toaster, toast } from 'sonner';
 import { api } from './api';
 import { audioLevels } from './audioLevels';
-import type { AppConfig, SpeechRecord, TelemetryState } from './types';
+import type { AppConfig, FavoriteClip, SpeechRecord, TelemetryState } from './types';
 import { cn, SPRING_SNAPPY } from './components/ui';
 import { SpeakView } from './components/SpeakView';
 import { VoicesView } from './components/VoicesView';
@@ -38,6 +38,7 @@ export default function App() {
   const [configPath, setConfigPath] = useState('');
   const [version, setVersion] = useState('1.0.0');
   const [history, setHistory] = useState<SpeechRecord[]>([]);
+  const [favorites, setFavorites] = useState<FavoriteClip[]>([]);
   const [statusText, setStatusText] = useState('');
   const [credit, setCredit] = useState<number | null>(null);
   const [previewingId, setPreviewingId] = useState<string | null>(null);
@@ -56,11 +57,16 @@ export default function App() {
 
   const loadInitial = async () => {
     try {
-      const [cfgEnv, hist] = await Promise.all([api.getConfig(), api.getHistory()]);
+      const [cfgEnv, hist, favs] = await Promise.all([
+        api.getConfig(),
+        api.getHistory(),
+        api.getFavorites().catch(() => ({ items: [] as FavoriteClip[] })),
+      ]);
       setConfig(cfgEnv.config);
       setConfigPath(cfgEnv.config_path);
       setVersion(cfgEnv.version);
       setHistory(hist.items);
+      setFavorites(favs.items);
       if (cfgEnv.has_api_key) {
         api
           .getCredit()
@@ -140,6 +146,8 @@ export default function App() {
             else toast.message(msg.message);
           } else if (msg.type === 'config_updated') {
             api.getConfig().then((env) => setConfig(env.config)).catch(() => {});
+          } else if (msg.type === 'favorites_updated') {
+            api.getFavorites().then((res) => setFavorites(res.items)).catch(() => {});
           }
         } catch {
           // ignore malformed frames
@@ -316,6 +324,8 @@ export default function App() {
             config={config}
             telemetry={telemetry}
             history={history}
+            favorites={favorites}
+            onFavoritesChange={setFavorites}
             statusText={statusText}
             onSaveConfig={handleSaveConfig}
           />

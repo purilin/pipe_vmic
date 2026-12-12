@@ -16,7 +16,6 @@ export function SettingsView({ config, configPath, onSaveConfig }: SettingsViewP
   const [showKey, setShowKey] = useState(false);
   const [saving, setSaving] = useState(false);
   const [newKeyterm, setNewKeyterm] = useState('');
-  const [newPhrase, setNewPhrase] = useState('');
 
   useEffect(() => {
     setDraft(config);
@@ -40,13 +39,6 @@ export function SettingsView({ config, configPath, onSaveConfig }: SettingsViewP
     if (!t || draft.asr_keyterms.includes(t)) return;
     setField('asr_keyterms', [...draft.asr_keyterms, t]);
     setNewKeyterm('');
-  };
-
-  const addPhrase = () => {
-    const p = newPhrase.trim();
-    if (!p) return;
-    setField('quick_phrases', [...draft.quick_phrases, p]);
-    setNewPhrase('');
   };
 
   return (
@@ -375,50 +367,6 @@ export function SettingsView({ config, configPath, onSaveConfig }: SettingsViewP
               </div>
             </div>
 
-            <div className="space-y-2 border-t border-white/[0.06] pt-3">
-              <label className="text-xs text-zinc-400">快捷短语列表</label>
-              <div className="max-h-36 space-y-1.5 overflow-y-auto pr-1">
-                {draft.quick_phrases.map((p, idx) => (
-                  <div
-                    key={`${p}-${idx}`}
-                    className="flex items-center justify-between gap-2 rounded-lg border border-white/[0.05] bg-zinc-950/60 px-2.5 py-1.5 text-xs text-zinc-300"
-                  >
-                    <span className="truncate">{p}</span>
-                    <button
-                      type="button"
-                      onClick={() =>
-                        setField(
-                          'quick_phrases',
-                          draft.quick_phrases.filter((_, i) => i !== idx)
-                        )
-                      }
-                      className="text-zinc-500 hover:text-red-300"
-                    >
-                      <X className="h-3.5 w-3.5" />
-                    </button>
-                  </div>
-                ))}
-              </div>
-              <div className="flex gap-2">
-                <input
-                  value={newPhrase}
-                  onChange={(e) => setNewPhrase(e.target.value)}
-                  onKeyDown={(e) => e.key === 'Enter' && (e.preventDefault(), addPhrase())}
-                  placeholder="新增一条快捷短语..."
-                  className="flex-1 rounded-xl border border-white/[0.08] bg-zinc-950 px-3 py-1.5 text-xs text-zinc-200 outline-none"
-                />
-                <button
-                  type="button"
-                  onClick={() => {
-                    addPhrase();
-                    toast.message('已添加到草稿，别忘了点右上角保存');
-                  }}
-                  className="rounded-xl border border-white/[0.08] px-3 py-1.5 text-xs text-zinc-300 hover:bg-white/[0.06]"
-                >
-                  <Plus className="h-3.5 w-3.5" />
-                </button>
-              </div>
-            </div>
           </div>
         </SectionCard>
       </div>

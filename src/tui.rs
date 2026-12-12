@@ -309,7 +309,7 @@ pub async fn run_tui(engine: Arc<FishVMicEngine>, enable_wivrn: bool) -> Result<
                         }
                     }
                 }
-                EngineEvent::ConfigUpdated => {}
+                EngineEvent::ConfigUpdated | EngineEvent::FavoritesUpdated => {}
                 EngineEvent::Preview { model_id } => {
                     if model_id.is_none() && state.busy_text.contains("试听") {
                         state.busy_text.clear();

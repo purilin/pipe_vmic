@@ -89,6 +89,9 @@ pub async fn run_web_server(engine: Arc<FishVMicEngine>, port: u16, open_browser
         .route("/api/config", get(get_config).post(post_config))
         .route("/api/history", get(get_history))
         .route("/api/history/replay", post(post_replay_history))
+        .route("/api/favorites", get(get_favorites).post(post_add_favorite))
+        .route("/api/favorites/play", post(post_play_favorite))
+        .route("/api/favorites/:id", delete(delete_favorite))
         .route("/api/speak", post(post_speak))
         .route("/api/interrupt", post(post_interrupt))
         .route("/api/test-mic", post(post_test_mic))
@@ -251,6 +254,57 @@ async fn post_replay_history(
             });
         }
     });
+    Ok(Json(serde_json::json!({ "ok": true })))
+}
+
+#[derive(Deserialize)]
+struct AddFavoriteReq {
+    history_id: u64,
+}
+
+#[derive(Deserialize)]
+struct PlayFavoriteReq {
+    id: String,
+    #[serde(default = "default_replay_interrupt")]
+    interrupt: bool,
+}
+
+async fn get_favorites(State(engine): State<Arc<FishVMicEngine>>) -> Json<serde_json::Value> {
+    let items = engine.favorites.read().unwrap().clone();
+    Json(serde_json::json!({ "items": items }))
+}
+
+async fn post_add_favorite(
+    State(engine): State<Arc<FishVMicEngine>>,
+    Json(req): Json<AddFavoriteReq>,
+) -> Result<Json<serde_json::Value>, (StatusCode, Json<ApiErr>)> {
+    let item = engine
+        .add_favorite_from_history(req.history_id)
+        .map_err(err_resp)?;
+    Ok(Json(serde_json::json!({ "item": item })))
+}
+
+async fn post_play_favorite(
+    State(engine): State<Arc<FishVMicEngine>>,
+    Json(req): Json<PlayFavoriteReq>,
+) -> Result<Json<serde_json::Value>, (StatusCode, Json<ApiErr>)> {
+    let eng = Arc::clone(&engine);
+    tokio::spawn(async move {
+        if let Err(e) = eng.play_favorite(&req.id, req.interrupt).await {
+            let _ = eng.events.send(EngineEvent::Toast {
+                message: e.to_string(),
+                kind: "error".into(),
+            });
+        }
+    });
+    Ok(Json(serde_json::json!({ "ok": true })))
+}
+
+async fn delete_favorite(
+    State(engine): State<Arc<FishVMicEngine>>,
+    Path(id): Path<String>,
+) -> Result<Json<serde_json::Value>, (StatusCode, Json<ApiErr>)> {
+    engine.delete_favorite(&id).map_err(err_resp)?;
     Ok(Json(serde_json::json!({ "ok": true })))
 }
 

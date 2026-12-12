@@ -7,7 +7,7 @@ use std::sync::{Arc, RwLock};
 use std::time::{Duration, Instant};
 use tokio::sync::{broadcast, mpsc, Mutex};
 
-use crate::config::{load_config, save_config, AppConfig};
+use crate::config::{config_path, load_config, save_config, AppConfig};
 use crate::fish_api::{build_shared_http_client, ASRResult, FishAudioClient, TTSRequestParams, VoiceModelInfo};
 use crate::pipewire::{decode_audio_to_pcm_s16, encode_wav_s16, PipeWireVirtualMic};
 use crate::wivrn::{
@@ -29,6 +29,48 @@ pub struct SpeechRecord {
     pub has_audio: bool,
 }
 
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct FavoriteClip {
+    pub id: String,
+    pub text: String,
+    pub voice_name: String,
+    pub model: String,
+    pub sample_rate: u32,
+    pub duration_ms: u64,
+    pub created_at: String,
+}
+
+fn favorites_dir() -> std::path::PathBuf {
+    let base = config_path()
+        .parent()
+        .map(|p| p.to_path_buf())
+        .unwrap_or_else(|| std::path::PathBuf::from("."));
+    base.join("favorites")
+}
+
+fn load_favorites_from_disk() -> Vec<FavoriteClip> {
+    let dir = favorites_dir();
+    let idx_path = dir.join("index.json");
+    let Ok(raw) = std::fs::read_to_string(&idx_path) else {
+        return Vec::new();
+    };
+    let Ok(items) = serde_json::from_str::<Vec<FavoriteClip>>(&raw) else {
+        return Vec::new();
+    };
+    items
+        .into_iter()
+        .filter(|it| dir.join(format!("{}.pcm", it.id)).is_file())
+        .collect()
+}
+
+fn save_favorites_index(items: &[FavoriteClip]) -> Result<()> {
+    let dir = favorites_dir();
+    std::fs::create_dir_all(&dir)?;
+    let idx_path = dir.join("index.json");
+    std::fs::write(idx_path, serde_json::to_string_pretty(items)?)?;
+    Ok(())
+}
+
 #[derive(Debug, Clone, Serialize)]
 #[serde(tag = "type", rename_all = "snake_case")]
 pub enum EngineEvent {
@@ -37,6 +79,7 @@ pub enum EngineEvent {
     Toast { message: String, kind: String },
     Stt { text: String, auto_sent: bool },
     ConfigUpdated,
+    FavoritesUpdated,
     Preview { model_id: Option<String> },
 }
 
@@ -74,6 +117,7 @@ pub struct FishVMicEngine {
     pub config: RwLock<AppConfig>,
     pub vmic: Arc<PipeWireVirtualMic>,
     pub history: RwLock<Vec<SpeechRecord>>,
+    pub favorites: RwLock<Vec<FavoriteClip>>,
     pub events: broadcast::Sender<EngineEvent>,
 
     history_seq: AtomicU64,
@@ -112,6 +156,7 @@ impl FishVMicEngine {
             config: RwLock::new(cfg),
             vmic,
             history: RwLock::new(Vec::new()),
+            favorites: RwLock::new(load_favorites_from_disk()),
             events,
             history_seq: AtomicU64::new(0),
             history_audio: std::sync::Mutex::new(HashMap::new()),
@@ -446,6 +491,114 @@ impl FishVMicEngine {
         } else {
             Err(anyhow!("未找到对应的历史音频记录"))
         }
+    }
+
+    /// Save an already-generated history clip's PCM audio into the persistent Favorites folder.
+    pub fn add_favorite_from_history(&self, history_id: u64) -> Result<FavoriteClip> {
+        let (pcm, pcm_rate) = self
+            .history_audio
+            .lock()
+            .ok()
+            .and_then(|c| c.get(&history_id).cloned())
+            .ok_or_else(|| anyhow!("该条历史音频缓存已过期，请重新生成后再收藏"))?;
+
+        let rec = {
+            let hist = self.history.read().unwrap();
+            hist.iter()
+                .find(|r| r.id == history_id)
+                .cloned()
+                .ok_or_else(|| anyhow!("未找到对应的历史记录"))?
+        };
+
+        let now_ms = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map(|d| d.as_millis())
+            .unwrap_or(0);
+        let fav_id = format!("fav_{}_{}", now_ms, history_id);
+        let duration_ms = ((pcm.len() as u64 / 2) * 1000) / (pcm_rate.max(1) as u64);
+
+        let dir = favorites_dir();
+        std::fs::create_dir_all(&dir)?;
+        std::fs::write(dir.join(format!("{fav_id}.pcm")), &pcm)?;
+
+        let clip = FavoriteClip {
+            id: fav_id,
+            text: rec.text,
+            voice_name: rec.voice_name,
+            model: rec.model,
+            sample_rate: pcm_rate,
+            duration_ms,
+            created_at: Local::now().format("%m-%d %H:%M").to_string(),
+        };
+
+        {
+            let mut favs = self.favorites.write().unwrap();
+            favs.insert(0, clip.clone());
+            save_favorites_index(&favs)?;
+        }
+        let _ = self.events.send(EngineEvent::FavoritesUpdated);
+        Ok(clip)
+    }
+
+    /// Play a saved favorite audio clip directly from disk (zero API call, exact original audio).
+    pub async fn play_favorite(&self, fav_id: &str, interrupt_previous: bool) -> Result<()> {
+        let clip = {
+            let favs = self.favorites.read().unwrap();
+            favs.iter()
+                .find(|f| f.id == fav_id)
+                .cloned()
+                .ok_or_else(|| anyhow!("未找到该收藏音频"))?
+        };
+
+        let pcm_path = favorites_dir().join(format!("{}.pcm", clip.id));
+        let pcm = tokio::fs::read(&pcm_path)
+            .await
+            .map_err(|_| anyhow!("收藏音频文件不存在或已被移除"))?;
+
+        if interrupt_previous {
+            self.interrupt();
+        }
+        let _guard = self.speak_lock.lock().await;
+        self.cancel_speak.store(false, Ordering::Relaxed);
+        let _ = self.events.send(EngineEvent::Status {
+            text: "正在播放收藏音频...".into(),
+        });
+
+        for chunk in pcm.chunks(8192) {
+            if self.cancel_speak.load(Ordering::Relaxed) {
+                self.vmic.clear();
+                break;
+            }
+            let data = chunk.to_vec();
+            let vmic = Arc::clone(&self.vmic);
+            let sr = clip.sample_rate;
+            tokio::task::spawn_blocking(move || {
+                vmic.write_pcm_s16(&data, sr, 1);
+            })
+            .await?;
+        }
+
+        let _ = self.events.send(EngineEvent::Status { text: "就绪".into() });
+        Ok(())
+    }
+
+    /// Delete a saved favorite clip and its PCM file from disk.
+    pub fn delete_favorite(&self, fav_id: &str) -> Result<()> {
+        let removed = {
+            let mut favs = self.favorites.write().unwrap();
+            let before = favs.len();
+            favs.retain(|f| f.id != fav_id);
+            let changed = favs.len() != before;
+            if changed {
+                save_favorites_index(&favs)?;
+            }
+            changed
+        };
+        if removed {
+            let _ = std::fs::remove_file(favorites_dir().join(format!("{fav_id}.pcm")));
+            let _ = self.events.send(EngineEvent::FavoritesUpdated);
+        }
+        Ok(())
     }
 
     /// Free headphone-only preview (never leaks into virtual microphone).

@@ -1,6 +1,7 @@
 import type {
   AppConfig,
   ConfigEnvelope,
+  FavoriteClip,
   MixerStatus,
   SpeechRecord,
   VoiceModelInfo,
@@ -29,6 +30,22 @@ export const api = {
     request<{ ok: boolean }>('/api/history/replay', {
       method: 'POST',
       body: JSON.stringify({ id, interrupt }),
+    }),
+
+  getFavorites: () => request<{ items: FavoriteClip[] }>('/api/favorites'),
+  addFavorite: (history_id: number) =>
+    request<{ item: FavoriteClip }>('/api/favorites', {
+      method: 'POST',
+      body: JSON.stringify({ history_id }),
+    }),
+  playFavorite: (id: string, interrupt = true) =>
+    request<{ ok: boolean }>('/api/favorites/play', {
+      method: 'POST',
+      body: JSON.stringify({ id, interrupt }),
+    }),
+  deleteFavorite: (id: string) =>
+    request<{ ok: boolean }>(`/api/favorites/${encodeURIComponent(id)}`, {
+      method: 'DELETE',
     }),
 
   speak: (text: string, interrupt = false, source = 'keyboard') =>

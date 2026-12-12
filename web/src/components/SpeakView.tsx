@@ -7,7 +7,6 @@ import {
   Sparkles,
   Radio,
   Volume2,
-  Zap,
   Headphones,
   Sliders,
   Languages,
@@ -18,6 +17,8 @@ import {
   Search,
   History,
   Pencil,
+  Star,
+  Trash2,
 } from 'lucide-react';
 import { toast } from 'sonner';
 import { api } from '../api';
@@ -29,6 +30,7 @@ import {
   type EmotionCategory,
   type StageVisualId,
   type AppConfig,
+  type FavoriteClip,
   type SpeechRecord,
   type TelemetryState,
   type VoicePreset,
@@ -47,6 +49,8 @@ interface SpeakViewProps {
   config: AppConfig;
   telemetry: TelemetryState;
   history: SpeechRecord[];
+  favorites: FavoriteClip[];
+  onFavoritesChange: React.Dispatch<React.SetStateAction<FavoriteClip[]>>;
   statusText: string;
   onSaveConfig: (next: AppConfig, silent?: boolean) => Promise<void>;
 }
@@ -250,9 +254,12 @@ export function SpeakView({
   config,
   telemetry,
   history,
+  favorites,
+  onFavoritesChange,
   statusText,
   onSaveConfig,
 }: SpeakViewProps) {
+  const [favoritedHistoryIds, setFavoritedHistoryIds] = useState<Set<number>>(new Set());
   const [hasContent, setHasContent] = useState(false);
   const [sending, setSending] = useState(false);
   const [pttBusy, setPttBusy] = useState(false);
@@ -763,31 +770,92 @@ export function SpeakView({
             </div>
           </div>
 
-          {/* Quick Phrases */}
+          {/* Saved Audio Favorites (Zero-regeneration instant playback) */}
           <div className="border-t border-white/[0.06] pt-4">
             <div className="mb-2.5 flex items-center justify-between px-1">
               <span className="flex items-center gap-1.5 text-[11px] font-medium tracking-wide text-zinc-400">
-                <Zap className="h-3.5 w-3.5 text-zinc-500" />
-                快捷短语
+                <Star className="h-3.5 w-3.5 text-amber-400/80" />
+                收藏列表
               </span>
-              <span className="text-[10px] text-zinc-600">点击即播</span>
+              <span className="font-mono text-[10px] text-zinc-600">
+                {favorites.length > 0 ? `${favorites.length} · 原声即播` : '暂无'}
+              </span>
             </div>
-            <div className="space-y-1.5">
-              {config.quick_phrases.map((phrase, idx) => (
-                <motion.button
-                  key={`${phrase}-${idx}`}
-                  whileTap={{ scale: 0.98 }}
-                  type="button"
-                  onClick={() => handleSend(true, phrase)}
-                  className="block w-full rounded-xl border border-white/[0.05] bg-white/[0.02] px-3 py-2 text-left text-xs text-zinc-300 transition-colors hover:border-white/15 hover:bg-white/[0.06] hover:text-white"
-                >
-                  <RichSpeechText text={phrase} />
-                </motion.button>
-              ))}
-            </div>
+            {favorites.length === 0 ? (
+              <div className="rounded-xl border border-dashed border-white/[0.06] px-3 py-4 text-center text-[11px] text-zinc-600">
+                在下方「最近播报」点星标即可永久收藏已生成的音频
+              </div>
+            ) : (
+              <div className="space-y-1.5">
+                {favorites.map((fav) => (
+                  <motion.div
+                    key={fav.id}
+                    whileTap={{ scale: 0.985 }}
+                    role="button"
+                    tabIndex={0}
+                    title="点击直接播放收藏的原声（不消耗额度）"
+                    onClick={async () => {
+                      setPulseSeq((n) => n + 1);
+                      try {
+                        await api.playFavorite(fav.id, true);
+                      } catch (err) {
+                        toast.error(err instanceof Error ? err.message : String(err));
+                      }
+                    }}
+                    onKeyDown={(e) => {
+                      if (e.key === 'Enter' || e.key === ' ') {
+                        e.preventDefault();
+                        (e.currentTarget as HTMLDivElement).click();
+                      }
+                    }}
+                    className="group relative flex w-full cursor-pointer items-start justify-between gap-1.5 rounded-xl border border-amber-500/15 bg-amber-500/[0.04] px-2.5 py-2 text-left transition-colors hover:border-amber-400/30 hover:bg-amber-500/[0.09]"
+                  >
+                    <div className="min-w-0 flex-1">
+                      <div className="line-clamp-2 text-[11px] leading-snug text-zinc-200 group-hover:text-white">
+                        <RichSpeechText text={fav.text} />
+                      </div>
+                      <div className="mt-1 truncate font-mono text-[9px] text-zinc-500">
+                        {fav.voice_name} · {(fav.duration_ms / 1000).toFixed(1)}s
+                      </div>
+                    </div>
+                    <div className="mt-0.5 flex shrink-0 items-center gap-0.5">
+                      <button
+                        type="button"
+                        title="丢入输入框编辑"
+                        aria-label="丢入输入框编辑"
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          loadTextIntoEditor(fav.text);
+                        }}
+                        className="flex h-6 w-6 items-center justify-center rounded-lg border border-transparent text-zinc-500 transition-colors hover:border-white/15 hover:bg-white/10 hover:text-zinc-100"
+                      >
+                        <Pencil className="h-3 w-3" />
+                      </button>
+                      <button
+                        type="button"
+                        title="移除收藏"
+                        aria-label="移除收藏"
+                        onClick={async (e) => {
+                          e.stopPropagation();
+                          try {
+                            await api.deleteFavorite(fav.id);
+                            onFavoritesChange((prev) => prev.filter((x) => x.id !== fav.id));
+                          } catch (err) {
+                            toast.error(err instanceof Error ? err.message : String(err));
+                          }
+                        }}
+                        className="flex h-6 w-6 items-center justify-center rounded-lg border border-transparent text-zinc-500 transition-colors hover:border-red-500/25 hover:bg-red-500/15 hover:text-red-300"
+                      >
+                        <Trash2 className="h-3 w-3" />
+                      </button>
+                    </div>
+                  </motion.div>
+                ))}
+              </div>
+            )}
           </div>
 
-          {/* Recent History (Compact click-to-repeat) */}
+          {/* Recent History (Click card to replay cached audio; top-right Star & Edit) */}
           <div className="border-t border-white/[0.06] pt-4">
             <div className="mb-2.5 flex items-center justify-between px-1">
               <span className="flex items-center gap-1.5 text-[11px] font-medium tracking-wide text-zinc-400">
@@ -807,55 +875,94 @@ export function SpeakView({
                 {[...history]
                   .reverse()
                   .slice(0, 20)
-                  .map((item, idx) => (
-                    <motion.div
-                      key={item.id ?? `${item.timestamp}-${idx}`}
-                      whileTap={{ scale: 0.985 }}
-                      role="button"
-                      tabIndex={0}
-                      title="点击直接重播已生成的音频"
-                      onClick={async () => {
-                        setPulseSeq((n) => n + 1);
-                        if (item.id) {
-                          try {
-                            await api.replayHistory(item.id, true);
-                          } catch (err) {
-                            toast.error(err instanceof Error ? err.message : String(err));
+                  .map((item, idx) => {
+                    const isStarred = item.id ? favoritedHistoryIds.has(item.id) : false;
+                    return (
+                      <motion.div
+                        key={item.id ?? `${item.timestamp}-${idx}`}
+                        whileTap={{ scale: 0.985 }}
+                        role="button"
+                        tabIndex={0}
+                        title="点击直接重播已生成的音频"
+                        onClick={async () => {
+                          setPulseSeq((n) => n + 1);
+                          if (item.id) {
+                            try {
+                              await api.replayHistory(item.id, true);
+                            } catch (err) {
+                              toast.error(err instanceof Error ? err.message : String(err));
+                            }
+                          } else {
+                            handleSend(true, item.text);
                           }
-                        } else {
-                          handleSend(true, item.text);
-                        }
-                      }}
-                      onKeyDown={(e) => {
-                        if (e.key === 'Enter' || e.key === ' ') {
-                          e.preventDefault();
-                          (e.currentTarget as HTMLDivElement).click();
-                        }
-                      }}
-                      className="group relative flex w-full cursor-pointer items-start justify-between gap-2 rounded-xl border border-white/[0.05] bg-white/[0.02] px-2.5 py-2 text-left transition-colors hover:border-white/15 hover:bg-white/[0.06]"
-                    >
-                      <div className="min-w-0 flex-1">
-                        <div className="line-clamp-2 text-[11px] leading-snug text-zinc-300 group-hover:text-zinc-100">
-                          <RichSpeechText text={item.text} />
-                        </div>
-                        <div className="mt-1 font-mono text-[9px] text-zinc-600">
-                          {item.timestamp} · {item.elapsed_ms}ms
-                        </div>
-                      </div>
-                      <button
-                        type="button"
-                        title="丢入输入框编辑"
-                        aria-label="丢入输入框编辑"
-                        onClick={(e) => {
-                          e.stopPropagation();
-                          loadTextIntoEditor(item.text);
                         }}
-                        className="mt-0.5 flex h-6 w-6 shrink-0 items-center justify-center rounded-lg border border-transparent text-zinc-500 transition-colors hover:border-white/15 hover:bg-white/10 hover:text-zinc-100"
+                        onKeyDown={(e) => {
+                          if (e.key === 'Enter' || e.key === ' ') {
+                            e.preventDefault();
+                            (e.currentTarget as HTMLDivElement).click();
+                          }
+                        }}
+                        className="group relative flex w-full cursor-pointer items-start justify-between gap-1.5 rounded-xl border border-white/[0.05] bg-white/[0.02] px-2.5 py-2 text-left transition-colors hover:border-white/15 hover:bg-white/[0.06]"
                       >
-                        <Pencil className="h-3 w-3" />
-                      </button>
-                    </motion.div>
-                  ))}
+                        <div className="min-w-0 flex-1">
+                          <div className="line-clamp-2 text-[11px] leading-snug text-zinc-300 group-hover:text-zinc-100">
+                            <RichSpeechText text={item.text} />
+                          </div>
+                          <div className="mt-1 font-mono text-[9px] text-zinc-600">
+                            {item.timestamp} · {item.elapsed_ms}ms
+                          </div>
+                        </div>
+                        <div className="mt-0.5 flex shrink-0 items-center gap-0.5">
+                          {item.id && (
+                            <button
+                              type="button"
+                              title={isStarred ? '已收藏到收藏列表' : '收藏这段已生成的音频'}
+                              aria-label="收藏音频"
+                              onClick={async (e) => {
+                                e.stopPropagation();
+                                if (!item.id) return;
+                                try {
+                                  const res = await api.addFavorite(item.id);
+                                  onFavoritesChange((prev) => [
+                                    res.item,
+                                    ...prev.filter((x) => x.id !== res.item.id),
+                                  ]);
+                                  setFavoritedHistoryIds((prev) => {
+                                    const next = new Set(prev);
+                                    next.add(item.id!);
+                                    return next;
+                                  });
+                                  toast.success('已收藏这段音频');
+                                } catch (err) {
+                                  toast.error(err instanceof Error ? err.message : String(err));
+                                }
+                              }}
+                              className={cn(
+                                'flex h-6 w-6 items-center justify-center rounded-lg border border-transparent transition-colors hover:border-amber-400/25 hover:bg-amber-500/15',
+                                isStarred
+                                  ? 'text-amber-400'
+                                  : 'text-zinc-500 hover:text-amber-300'
+                              )}
+                            >
+                              <Star className={cn('h-3 w-3', isStarred && 'fill-amber-400')} />
+                            </button>
+                          )}
+                          <button
+                            type="button"
+                            title="丢入输入框编辑"
+                            aria-label="丢入输入框编辑"
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              loadTextIntoEditor(item.text);
+                            }}
+                            className="flex h-6 w-6 items-center justify-center rounded-lg border border-transparent text-zinc-500 transition-colors hover:border-white/15 hover:bg-white/10 hover:text-zinc-100"
+                          >
+                            <Pencil className="h-3 w-3" />
+                          </button>
+                        </div>
+                      </motion.div>
+                    );
+                  })}
               </div>
             )}
           </div>

@@ -78,6 +78,16 @@ export interface SpeechRecord {
   has_audio?: boolean;
 }
 
+export interface FavoriteClip {
+  id: string;
+  text: string;
+  voice_name: string;
+  model: string;
+  sample_rate: number;
+  duration_ms: number;
+  created_at: string;
+}
+
 export interface VoiceSample {
   title: string;
   text: string;
