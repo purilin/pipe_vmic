@@ -478,7 +478,11 @@ export function SpeakView({
   ) => {
     const root = editorRef.current;
     if (!root) return;
-    root.focus();
+    // Only call focus() if editor is not already focused — redundant focus() on Linux/Fcitx5
+    // can briefly reset the IME context and cause the next Chinese keystroke to commit as raw English.
+    if (document.activeElement !== root) {
+      root.focus();
+    }
     const sel = window.getSelection();
     if (!sel) return;
 
@@ -505,15 +509,82 @@ export function SpeakView({
     range.insertNode(spacer);
     range.insertNode(chip);
 
+    // Place caret INSIDE the trailing TextNode (offset 1), never on the parent ElementNode boundary,
+    // so Chromium/Firefox + Fcitx5/IBus IME immediately attaches Chinese composition on the very first key!
     const after = document.createRange();
-    after.setStartAfter(spacer);
+    after.setStart(spacer, spacer.length);
     after.collapse(true);
     sel.removeAllRanges();
     sel.addRange(after);
     savedRangeRef.current = after.cloneRange();
 
+    isComposingRef.current = false;
     setActiveSlash(null);
     setHasContent(true);
+    setPulseSeq((n) => n + 1);
+  };
+
+  /**
+   * Hydrate composer with a history message (preserving emotion & phoneme tokens as editable rich chips).
+   */
+  const loadTextIntoEditor = (rawText: string) => {
+    const root = editorRef.current;
+    if (!root) return;
+    root.innerHTML = '';
+
+    const parts = rawText.split(TOKEN_REGEX);
+    let lastNode: Node | null = null;
+    for (const part of parts) {
+      if (!part) continue;
+      if (
+        (part.startsWith('<|phoneme_start|>') && part.endsWith('<|phoneme_end|>')) ||
+        /^@[a-zA-Z]{1,6}[1-5]$/.test(part)
+      ) {
+        const inner = part.startsWith('@')
+          ? part.slice(1).toLowerCase()
+          : part.slice('<|phoneme_start|>'.length, -'<|phoneme_end|>'.length).trim();
+        const chip = createTokenChip(
+          'phoneme',
+          inner,
+          `<|phoneme_start|>${inner}<|phoneme_end|>`
+        );
+        const spacer = document.createTextNode('\u200B');
+        root.appendChild(chip);
+        root.appendChild(spacer);
+        lastNode = spacer;
+      } else if (part.startsWith('[') && part.endsWith(']')) {
+        const cnLabel = EMOTION_LABEL_MAP[part] || part.slice(1, -1);
+        const chip = createTokenChip('emotion', cnLabel, `${part} `);
+        const spacer = document.createTextNode('\u200B');
+        root.appendChild(chip);
+        root.appendChild(spacer);
+        lastNode = spacer;
+      } else {
+        const tn = document.createTextNode(part);
+        root.appendChild(tn);
+        lastNode = tn;
+      }
+    }
+
+    if (!lastNode || lastNode.nodeType !== Node.TEXT_NODE) {
+      const tail = document.createTextNode('\u200B');
+      root.appendChild(tail);
+      lastNode = tail;
+    }
+
+    root.focus();
+    const sel = window.getSelection();
+    if (sel && lastNode.nodeType === Node.TEXT_NODE) {
+      const r = document.createRange();
+      r.setStart(lastNode, (lastNode.textContent || '').length);
+      r.collapse(true);
+      sel.removeAllRanges();
+      sel.addRange(r);
+      savedRangeRef.current = r.cloneRange();
+    }
+    isComposingRef.current = false;
+    setActiveSlash(null);
+    setHasContent(rawText.trim().length > 0);
     setPulseSeq((n) => n + 1);
   };
 
@@ -724,7 +795,7 @@ export function SpeakView({
                 最近播报
               </span>
               <span className="font-mono text-[10px] text-zinc-600">
-                {history.length > 0 ? `${history.length} · 点击重播` : '暂无'}
+                {history.length > 0 ? `${history.length} · 点击编辑` : '暂无'}
               </span>
             </div>
             {history.length === 0 ? (
@@ -741,8 +812,8 @@ export function SpeakView({
                       key={`${item.timestamp}-${idx}`}
                       whileTap={{ scale: 0.98 }}
                       type="button"
-                      title="点击重复播报"
-                      onClick={() => handleSend(true, item.text)}
+                      title="点击填回输入框编辑或重发"
+                      onClick={() => loadTextIntoEditor(item.text)}
                       className="group flex w-full items-start justify-between gap-2 rounded-xl border border-white/[0.05] bg-white/[0.02] px-2.5 py-2 text-left transition-colors hover:border-white/15 hover:bg-white/[0.06]"
                     >
                       <div className="min-w-0 flex-1">
@@ -1079,6 +1150,16 @@ export function SpeakView({
                     isComposingRef.current = false;
                     syncEditorState();
                   }}
+                  onBlur={() => {
+                    isComposingRef.current = false;
+                  }}
+                  onBeforeInput={(e) => {
+                    const ie = e.nativeEvent as InputEvent;
+                    // Never allow bare Enter to insert a rogue paragraph/newline inside the single-message composer
+                    if (ie.inputType === 'insertParagraph' && !ie.isComposing) {
+                      e.preventDefault();
+                    }
+                  }}
                   onInput={syncEditorState}
                   onClick={detectSlashAtCaret}
                   onKeyUp={detectSlashAtCaret}
@@ -1089,11 +1170,16 @@ export function SpeakView({
                     syncEditorState();
                   }}
                   onKeyDown={(e) => {
-                    if (isComposingRef.current || e.nativeEvent.isComposing) return;
+                    // Use live browser composing signal (keyCode 229 / nativeEvent.isComposing)
+                    // rather than a ref that can get stuck after programmatic DOM chip insertion.
+                    const composing = e.nativeEvent.isComposing || e.keyCode === 229;
+                    if (composing) return;
+                    isComposingRef.current = false;
 
                     if (activeSlash && slashOptions.length > 0) {
                       if (e.key === 'Tab') {
                         e.preventDefault();
+                        e.stopPropagation();
                         setSlashIdx((i) =>
                           e.shiftKey
                             ? (i - 1 + slashOptions.length) % slashOptions.length
@@ -1103,35 +1189,39 @@ export function SpeakView({
                       }
                       if (e.key === 'ArrowDown') {
                         e.preventDefault();
+                        e.stopPropagation();
                         setSlashIdx((i) => (i + 1) % slashOptions.length);
                         return;
                       }
                       if (e.key === 'ArrowUp') {
                         e.preventDefault();
+                        e.stopPropagation();
                         setSlashIdx((i) => (i - 1 + slashOptions.length) % slashOptions.length);
                         return;
                       }
                       if (e.key === 'Enter' && !e.shiftKey && !e.ctrlKey && !e.metaKey) {
                         e.preventDefault();
+                        e.stopPropagation();
                         const opt = slashOptions[slashIdx] ?? slashOptions[0];
                         insertChipAtRange(opt.kind, opt.chipLabel, opt.rawToken, activeSlash);
                         return;
                       }
                       if (e.key === 'Escape') {
                         e.preventDefault();
+                        e.stopPropagation();
                         setActiveSlash(null);
                         return;
                       }
                     }
 
-                    // Clean 1-keystroke Backspace for inline chips
+                    // Clean 1-keystroke Backspace for inline chips (caret inside spacer or right after chip)
                     if (e.key === 'Backspace') {
                       const sel = window.getSelection();
                       if (sel && sel.isCollapsed && sel.rangeCount > 0) {
                         const r = sel.getRangeAt(0);
                         if (
                           r.startContainer.nodeType === Node.TEXT_NODE &&
-                          r.startOffset === 1 &&
+                          r.startOffset <= 1 &&
                           r.startContainer.textContent === '\u200B'
                         ) {
                           const prev = r.startContainer.previousSibling as HTMLElement | null;
@@ -1143,12 +1233,21 @@ export function SpeakView({
                             syncEditorState();
                             return;
                           }
+                        } else if (r.startContainer.nodeType === Node.ELEMENT_NODE && r.startOffset > 0) {
+                          const prev = r.startContainer.childNodes[r.startOffset - 1] as HTMLElement | null;
+                          if (prev?.dataset?.token) {
+                            e.preventDefault();
+                            prev.remove();
+                            syncEditorState();
+                            return;
+                          }
                         }
                       }
                     }
 
                     if (e.key === 'Enter' && !e.shiftKey) {
                       e.preventDefault();
+                      e.stopPropagation();
                       handleSend(e.ctrlKey || e.metaKey);
                     }
                   }}
