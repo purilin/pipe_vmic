@@ -67,6 +67,7 @@ fn default_channels() -> u32 { 2 }
 fn default_mic_gain() -> f32 { 1.0 }
 fn default_mon_gain() -> f32 { 0.75 }
 fn default_web_port() -> u16 { 17420 }
+fn default_stage_visual() -> String { "resonance".into() }
 
 fn default_presets() -> Vec<VoicePreset> {
     vec![
@@ -187,6 +188,8 @@ pub struct AppConfig {
     pub wivrn_route_monitor_to_headset: bool,
     #[serde(default = "default_web_port")]
     pub web_port: u16,
+    #[serde(default = "default_stage_visual")]
+    pub stage_visual: String,
 
     // Collections
     #[serde(default = "default_presets")]
@@ -237,6 +240,7 @@ impl Default for AppConfig {
             wivrn_auto_default_mic: true,
             wivrn_route_monitor_to_headset: true,
             web_port: default_web_port(),
+            stage_visual: default_stage_visual(),
             presets: default_presets(),
             quick_phrases: default_quick_phrases(),
         }

@@ -16,14 +16,18 @@ import {
   Activity,
   Smile,
   Search,
+  History,
+  RotateCcw,
 } from 'lucide-react';
 import { toast } from 'sonner';
 import { api } from '../api';
 import {
   EMOTION_CATEGORY_LABELS,
   EMOTION_TAGS,
+  STAGE_VISUALS,
   TTS_MODELS,
   type EmotionCategory,
+  type StageVisualId,
   type AppConfig,
   type SpeechRecord,
   type TelemetryState,
@@ -36,6 +40,7 @@ import {
   SliderRow,
   SpringSwitch,
 } from './ui';
+import { StageVisualizer } from './StageVisualizer';
 
 interface SpeakViewProps {
   config: AppConfig;
@@ -125,183 +130,6 @@ function RichSpeechText({ text }: { text: string }) {
   );
 }
 
-/**
- * 60fps Generative Acoustic Resonance Sculpture
- * Precision studio orbital rings + 64-bar radial harmonic spectrum + subtle typing pulse
- */
-function StudioResonanceOrb({
-  outLevel,
-  inLevel,
-  muted,
-  ptt,
-  vad,
-  pulseSeq,
-  size = 220,
-}: {
-  outLevel: number;
-  inLevel: number;
-  muted: boolean;
-  ptt: boolean;
-  vad: boolean;
-  pulseSeq: number;
-  size?: number;
-}) {
-  const canvasRef = useRef<HTMLCanvasElement | null>(null);
-  const stRef = useRef({
-    out: 0,
-    inp: 0,
-    smoothOut: 0,
-    smoothIn: 0,
-    keyImpulse: 0,
-    muted,
-    ptt,
-    vad,
-  });
-
-  stRef.current.out = outLevel;
-  stRef.current.inp = inLevel;
-  stRef.current.muted = muted;
-  stRef.current.ptt = ptt;
-  stRef.current.vad = vad;
-
-  useEffect(() => {
-    if (pulseSeq > 0) {
-      stRef.current.keyImpulse = Math.min(1, stRef.current.keyImpulse + 0.35);
-    }
-  }, [pulseSeq]);
-
-  useEffect(() => {
-    const canvas = canvasRef.current;
-    if (!canvas) return;
-    const ctx = canvas.getContext('2d');
-    if (!ctx) return;
-
-    let raf = 0;
-    let t = 0;
-
-    const render = () => {
-      const dpr = window.devicePixelRatio || 1;
-      const w = size;
-      const h = size;
-      if (canvas.width !== Math.floor(w * dpr) || canvas.height !== Math.floor(h * dpr)) {
-        canvas.width = Math.floor(w * dpr);
-        canvas.height = Math.floor(h * dpr);
-      }
-
-      ctx.save();
-      ctx.scale(dpr, dpr);
-      ctx.clearRect(0, 0, w, h);
-
-      const s = stRef.current;
-      s.smoothOut += (s.out - s.smoothOut) * 0.18;
-      s.smoothIn += (s.inp - s.smoothIn) * 0.18;
-      s.keyImpulse *= 0.88;
-      t += 0.018;
-
-      const cx = w / 2;
-      const cy = h / 2;
-      const baseR = w * 0.27;
-      const energy = s.muted
-        ? 0.02
-        : Math.min(
-            1,
-            0.06 + s.smoothOut * 3.2 + (s.ptt || s.vad ? s.smoothIn * 2.2 : 0) + s.keyImpulse * 0.25
-          );
-
-      const accent = s.ptt
-        ? [251, 191, 36]
-        : s.muted
-          ? [113, 113, 122]
-          : [52, 211, 153];
-
-      // Ambient studio radial halo
-      const grad = ctx.createRadialGradient(cx, cy, baseR * 0.2, cx, cy, baseR * 1.65);
-      grad.addColorStop(0, `rgba(${accent[0]}, ${accent[1]}, ${accent[2]}, ${0.14 * energy + 0.03})`);
-      grad.addColorStop(0.6, `rgba(255, 255, 255, ${0.03 * energy})`);
-      grad.addColorStop(1, 'rgba(0, 0, 0, 0)');
-      ctx.fillStyle = grad;
-      ctx.beginPath();
-      ctx.arc(cx, cy, baseR * 1.65, 0, Math.PI * 2);
-      ctx.fill();
-
-      // Precision dashed outer dial ring (Braun / Teenage Engineering vibe)
-      ctx.save();
-      ctx.translate(cx, cy);
-      ctx.rotate(t * 0.12);
-      ctx.strokeStyle = 'rgba(255, 255, 255, 0.09)';
-      ctx.lineWidth = 1;
-      ctx.setLineDash([2, 6]);
-      ctx.beginPath();
-      ctx.arc(0, 0, baseR * 1.48, 0, Math.PI * 2);
-      ctx.stroke();
-      ctx.restore();
-
-      // 64 radial harmonic spectrum bars
-      const bars = 64;
-      for (let i = 0; i < bars; i++) {
-        const angle = (i / bars) * Math.PI * 2 - Math.PI / 2;
-        const harmonic =
-          Math.sin(i * 0.35 + t * 2.4) * 0.5 +
-          Math.cos(i * 0.7 - t * 1.7) * 0.35 +
-          Math.sin(i * 0.15 + t * 0.9) * 0.15;
-        const barLen = 4 + Math.abs(harmonic) * (baseR * 0.48) * energy;
-        const r0 = baseR * 0.98;
-        const r1 = r0 + barLen;
-
-        ctx.strokeStyle =
-          i % 8 === 0
-            ? `rgba(250, 250, 250, ${0.32 + energy * 0.45})`
-            : `rgba(${accent[0]}, ${accent[1]}, ${accent[2]}, ${0.22 + energy * 0.58})`;
-        ctx.lineWidth = i % 8 === 0 ? 1.6 : 1.15;
-        ctx.lineCap = 'round';
-        ctx.beginPath();
-        ctx.moveTo(cx + Math.cos(angle) * r0, cy + Math.sin(angle) * r0);
-        ctx.lineTo(cx + Math.cos(angle) * r1, cy + Math.sin(angle) * r1);
-        ctx.stroke();
-      }
-
-      // Organic breathing inner contour ring
-      ctx.beginPath();
-      const steps = 96;
-      for (let i = 0; i <= steps; i++) {
-        const a = (i / steps) * Math.PI * 2;
-        const wobble =
-          (Math.sin(a * 3 + t * 2.1) * 3.5 + Math.cos(a * 5 - t * 1.6) * 2.2) * energy;
-        const r = baseR * 0.78 + wobble;
-        const x = cx + Math.cos(a) * r;
-        const y = cy + Math.sin(a) * r;
-        if (i === 0) ctx.moveTo(x, y);
-        else ctx.lineTo(x, y);
-      }
-      ctx.closePath();
-      ctx.strokeStyle = `rgba(250, 250, 250, ${0.45 + energy * 0.4})`;
-      ctx.lineWidth = 1.4;
-      ctx.stroke();
-
-      // Core studio center dot
-      ctx.fillStyle = `rgba(${accent[0]}, ${accent[1]}, ${accent[2]}, ${0.7 + energy * 0.3})`;
-      ctx.beginPath();
-      ctx.arc(cx, cy, 3 + energy * 3.5, 0, Math.PI * 2);
-      ctx.fill();
-
-      ctx.restore();
-      raf = requestAnimationFrame(render);
-    };
-
-    raf = requestAnimationFrame(render);
-    return () => cancelAnimationFrame(raf);
-  }, [size]);
-
-  return (
-    <canvas
-      ref={canvasRef}
-      style={{ width: size, height: size }}
-      className="block select-none"
-    />
-  );
-}
-
-/** Serialize contentEditable rich-chip editor back to raw Fish Audio string */
 function serializeEditor(root: HTMLElement | null): string {
   if (!root) return '';
   let out = '';
@@ -386,13 +214,8 @@ export function SpeakView({
 
   const editorRef = useRef<HTMLDivElement | null>(null);
   const pinyinInputRef = useRef<HTMLInputElement | null>(null);
-  const transcriptEndRef = useRef<HTMLDivElement | null>(null);
   const isComposingRef = useRef(false);
   const savedRangeRef = useRef<Range | null>(null);
-
-  useEffect(() => {
-    transcriptEndRef.current?.scrollIntoView({ behavior: 'smooth' });
-  }, [history.length]);
 
   const slashOptions = useMemo<SlashOption[]>(() => {
     if (!activeSlash) return [];
@@ -831,116 +654,119 @@ export function SpeakView({
               ))}
             </div>
           </div>
+
+          {/* Recent History (Compact click-to-repeat) */}
+          <div className="border-t border-white/[0.06] pt-4">
+            <div className="mb-2.5 flex items-center justify-between px-1">
+              <span className="flex items-center gap-1.5 text-[11px] font-medium tracking-wide text-zinc-400">
+                <History className="h-3.5 w-3.5 text-zinc-500" />
+                最近播报
+              </span>
+              <span className="font-mono text-[10px] text-zinc-600">
+                {history.length > 0 ? `${history.length} · 点击重播` : '暂无'}
+              </span>
+            </div>
+            {history.length === 0 ? (
+              <div className="rounded-xl border border-dashed border-white/[0.06] px-3 py-4 text-center text-[11px] text-zinc-600">
+                发送的语音会记在这里，随时点一下重播
+              </div>
+            ) : (
+              <div className="space-y-1.5">
+                {[...history]
+                  .reverse()
+                  .slice(0, 20)
+                  .map((item, idx) => (
+                    <motion.button
+                      key={`${item.timestamp}-${idx}`}
+                      whileTap={{ scale: 0.98 }}
+                      type="button"
+                      title="点击重复播报"
+                      onClick={() => handleSend(true, item.text)}
+                      className="group flex w-full items-start justify-between gap-2 rounded-xl border border-white/[0.05] bg-white/[0.02] px-2.5 py-2 text-left transition-colors hover:border-white/15 hover:bg-white/[0.06]"
+                    >
+                      <div className="min-w-0 flex-1">
+                        <div className="line-clamp-2 text-[11px] leading-snug text-zinc-300 group-hover:text-zinc-100">
+                          <RichSpeechText text={item.text} />
+                        </div>
+                        <div className="mt-1 font-mono text-[9px] text-zinc-600">
+                          {item.timestamp} · {item.elapsed_ms}ms
+                        </div>
+                      </div>
+                      <RotateCcw className="mt-0.5 h-3 w-3 shrink-0 text-zinc-600 transition-colors group-hover:text-emerald-400" />
+                    </motion.button>
+                  ))}
+              </div>
+            )}
+          </div>
         </div>
       </aside>
 
-      {/* CENTER STAGE: Generative Acoustic Sculpture + Transcript + Bottom Docked Composer */}
-      <section className="flex min-w-0 flex-1 flex-col">
-        {/* Scrollable Stage & Transcript */}
-        <div className="flex-1 overflow-y-auto px-4 py-6 sm:px-8">
-          <div className="mx-auto flex min-h-full max-w-2xl flex-col">
-            {history.length === 0 ? (
-              /* Empty State: Full Generative Studio Resonance Sculpture */
-              <div className="my-auto flex flex-col items-center justify-center py-6 text-center">
-                <motion.div
-                  initial={{ opacity: 0, scale: 0.92 }}
-                  animate={{ opacity: 1, scale: 1 }}
-                  transition={{ duration: 0.4, ease: [0.22, 1, 0.36, 1] }}
-                  className="relative flex items-center justify-center"
+      {/* CENTER STAGE: Full-Bleed Audio-Reactive Visual Stage + Bottom Docked Composer */}
+      <section className="relative flex min-w-0 flex-1 flex-col">
+        {/* Full-Bleed Visual Stage */}
+        <div className="relative flex-1 overflow-hidden">
+          <StageVisualizer
+            mode={(config.stage_visual || 'resonance') as StageVisualId}
+            outLevel={telemetry.out}
+            inLevel={telemetry.in}
+            muted={telemetry.muted}
+            ptt={telemetry.ptt}
+            vad={telemetry.vad}
+            pulseSeq={pulseSeq}
+          />
+
+          {/* Subtle Top-Left Voice & Live Status Overlay */}
+          <div className="pointer-events-none absolute left-5 top-4 z-10 flex flex-col gap-1">
+            <div className="flex items-center gap-2">
+              <span className="text-sm font-medium tracking-tight text-zinc-100">
+                {config.reference_name || '默认音色'}
+              </span>
+              <span className="rounded-md border border-white/10 bg-zinc-950/75 px-2 py-0.5 font-mono text-[10px] text-zinc-400 backdrop-blur-md">
+                {config.tts_model} · {config.tts_transport.toUpperCase()}
+              </span>
+            </div>
+            <span className="max-w-md truncate text-[11px] text-zinc-500">
+              {statusText ||
+                (history.length > 0
+                  ? `上次播报：${history[history.length - 1].text}`
+                  : '虚拟麦克风已就绪 · 直接打字即可实时合成播报')}
+            </span>
+          </div>
+
+          {/* Subtle Top-Right Quick Visual Mode Switcher (Synced with Settings) */}
+          <div className="absolute right-5 top-4 z-10 hidden items-center gap-1 rounded-xl border border-white/[0.07] bg-zinc-950/75 p-1 backdrop-blur-md sm:flex">
+            {STAGE_VISUALS.map((vis) => {
+              const active = (config.stage_visual || 'resonance') === vis.id;
+              return (
+                <button
+                  key={vis.id}
+                  type="button"
+                  title={`${vis.label} — ${vis.desc}`}
+                  onClick={() => onSaveConfig({ ...config, stage_visual: vis.id }, true)}
+                  className={cn(
+                    'rounded-lg px-2 py-1 text-[10px] font-medium transition-colors',
+                    active
+                      ? 'bg-white/[0.12] text-zinc-100'
+                      : 'text-zinc-500 hover:bg-white/[0.05] hover:text-zinc-300'
+                  )}
                 >
-                  <StudioResonanceOrb
-                    outLevel={telemetry.out}
-                    inLevel={telemetry.in}
-                    muted={telemetry.muted}
-                    ptt={telemetry.ptt}
-                    vad={telemetry.vad}
-                    pulseSeq={pulseSeq}
-                    size={228}
-                  />
-                </motion.div>
+                  {vis.label}
+                </button>
+              );
+            })}
+          </div>
 
-                <div className="mt-3 space-y-1.5">
-                  <div className="flex items-center justify-center gap-2">
-                    <h2 className="text-base font-medium tracking-tight text-zinc-100">
-                      {config.reference_name || '默认音色'}
-                    </h2>
-                    <span className="rounded-md border border-white/10 bg-white/[0.04] px-2 py-0.5 font-mono text-[10px] text-zinc-400">
-                      {config.tts_model} · {config.tts_transport.toUpperCase()}
-                    </span>
-                  </div>
-                  <p className="text-xs text-zinc-500">
-                    {statusText || '虚拟麦克风已就绪 · 直接打字即可实时合成播报'}
-                  </p>
-                </div>
-
-                <div className="mt-6 flex flex-wrap items-center justify-center gap-2 font-mono text-[10px] text-zinc-500">
-                  <span className="rounded-lg border border-white/[0.06] bg-white/[0.02] px-2.5 py-1">
-                    / 呼出注音与语气
-                  </span>
-                  <span className="rounded-lg border border-white/[0.06] bg-white/[0.02] px-2.5 py-1">
-                    Tab 切换 · Enter 插入
-                  </span>
-                  <span className="rounded-lg border border-white/[0.06] bg-white/[0.02] px-2.5 py-1">
-                    Alt+P 注音抽屉
-                  </span>
-                </div>
-              </div>
-            ) : (
-              /* Active Conversation Stream with Compact Live Resonance Header */
-              <div className="flex flex-1 flex-col">
-                <div className="mb-5 flex items-center justify-between rounded-2xl border border-white/[0.06] bg-[#111114]/70 px-4 py-2 backdrop-blur-md">
-                  <div className="flex items-center gap-3">
-                    <StudioResonanceOrb
-                      outLevel={telemetry.out}
-                      inLevel={telemetry.in}
-                      muted={telemetry.muted}
-                      ptt={telemetry.ptt}
-                      vad={telemetry.vad}
-                      pulseSeq={pulseSeq}
-                      size={48}
-                    />
-                    <div className="leading-tight">
-                      <div className="text-xs font-medium text-zinc-100">
-                        {config.reference_name || '默认音色'}
-                      </div>
-                      <div className="font-mono text-[10px] text-zinc-500">
-                        {config.tts_model} · {statusText || '就绪'}
-                      </div>
-                    </div>
-                  </div>
-                  <span className="font-mono text-[10px] text-zinc-500">
-                    {history.length} 条播报
-                  </span>
-                </div>
-
-                <div className="space-y-3 pb-4">
-                  {history.map((item, idx) => (
-                    <motion.div
-                      key={`${item.timestamp}-${idx}`}
-                      initial={{ opacity: 0, y: 8 }}
-                      animate={{ opacity: 1, y: 0 }}
-                      transition={SPRING_SNAPPY}
-                      onClick={() => handleSend(false, item.text)}
-                      title="点击重播"
-                      className="group ml-auto max-w-[88%] cursor-pointer rounded-2xl border border-white/[0.07] bg-[#141418]/90 px-4 py-3 transition-colors hover:border-white/20 hover:bg-[#18181d]"
-                    >
-                      <div className="text-[14px] leading-relaxed text-zinc-100">
-                        <RichSpeechText text={item.text} />
-                      </div>
-                      <div className="mt-1.5 flex items-center justify-between gap-3 font-mono text-[10px] text-zinc-500">
-                        <span>
-                          {item.timestamp} · {item.voice_name} · {item.elapsed_ms}ms
-                        </span>
-                        <span className="text-zinc-400 opacity-0 transition-opacity group-hover:opacity-100">
-                          重播 ↵
-                        </span>
-                      </div>
-                    </motion.div>
-                  ))}
-                  <div ref={transcriptEndRef} />
-                </div>
-              </div>
-            )}
+          {/* Bottom-Center Subtle Shortcut Hints */}
+          <div className="pointer-events-none absolute bottom-3 left-1/2 z-10 hidden -translate-x-1/2 items-center gap-2 font-mono text-[10px] text-zinc-500/80 md:flex">
+            <span className="rounded-lg border border-white/[0.05] bg-zinc-950/60 px-2 py-0.5 backdrop-blur-sm">
+              / 呼出 71 种语气与注音
+            </span>
+            <span className="rounded-lg border border-white/[0.05] bg-zinc-950/60 px-2 py-0.5 backdrop-blur-sm">
+              Tab 切换 · Enter 插入
+            </span>
+            <span className="rounded-lg border border-white/[0.05] bg-zinc-950/60 px-2 py-0.5 backdrop-blur-sm">
+              Alt+P 注音抽屉
+            </span>
           </div>
         </div>
 

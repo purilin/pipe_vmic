@@ -54,6 +54,7 @@ export interface AppConfig {
   wivrn_auto_default_mic: boolean;
   wivrn_route_monitor_to_headset: boolean;
   web_port: number;
+  stage_visual?: string;
 
   presets: VoicePreset[];
   quick_phrases: string[];
@@ -144,6 +145,47 @@ export interface TelemetryState {
   vad: boolean;
   wivrn: boolean;
 }
+
+
+export type StageVisualId = 'resonance' | 'oscilloscope' | 'spectrum' | 'particles' | 'aurora';
+
+export const STAGE_VISUALS: {
+  id: StageVisualId;
+  label: string;
+  desc: string;
+  tag: string;
+}[] = [
+  {
+    id: 'resonance',
+    label: '声学共振仪',
+    desc: '精密同心轨道仪与 64 根径向谐波频谱，打字与说话实时脉动',
+    tag: 'STUDIO ORB',
+  },
+  {
+    id: 'oscilloscope',
+    label: '模拟示波器',
+    desc: 'CRT 荧光双通道谐波波形与精密刻度网格，随声能调制相位',
+    tag: 'ANALOG CRT',
+  },
+  {
+    id: 'spectrum',
+    label: '频谱矩阵',
+    desc: '48 列高精度频谱柱 + 重力峰值保持帽与镜面倒影光晕',
+    tag: 'LED MATRIX',
+  },
+  {
+    id: 'particles',
+    label: '声场粒子',
+    desc: '90 颗物理微粒与星座连线，打字和发声触发声波冲击扩散',
+    tag: 'FIELD MESH',
+  },
+  {
+    id: 'aurora',
+    label: '声波丝带',
+    desc: '多层参数化声学光带在暗色舞台中随语音能量平滑流动',
+    tag: 'SILK WAVE',
+  },
+];
 
 export const TTS_MODELS = [
   { id: 's3-pro', label: 'S3 Pro', note: '推荐 · 68语种 · 低延迟' },

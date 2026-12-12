@@ -1,9 +1,9 @@
 import React, { useEffect, useState } from 'react';
 import { motion } from 'framer-motion';
-import { Eye, EyeOff, Save, Plus, X, KeyRound } from 'lucide-react';
+import { Eye, EyeOff, Save, Plus, X, KeyRound, Sparkles, Check } from 'lucide-react';
 import { toast } from 'sonner';
-import { ASR_MODELS, TTS_MODELS, type AppConfig } from '../types';
-import { SectionCard, SegmentedControl, SliderRow, SpringSwitch } from './ui';
+import { ASR_MODELS, STAGE_VISUALS, TTS_MODELS, type AppConfig, type StageVisualId } from '../types';
+import { cn, SectionCard, SegmentedControl, SliderRow, SpringSwitch } from './ui';
 
 interface SettingsViewProps {
   config: AppConfig;
@@ -68,6 +68,54 @@ export function SettingsView({ config, configPath, onSaveConfig }: SettingsViewP
           {saving ? '保存中...' : '保存全部配置'}
         </motion.button>
       </div>
+
+
+      {/* Center Stage Visual Mode Picker */}
+      <SectionCard
+        title="对话页主舞台动效"
+        subtitle="自定义对话界面中央区域的 60fps 实时音频可视化动效，点击即可切换"
+      >
+        <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2 lg:grid-cols-5">
+          {STAGE_VISUALS.map((vis) => {
+            const current = (draft.stage_visual || 'resonance') as StageVisualId;
+            const active = current === vis.id;
+            return (
+              <button
+                key={vis.id}
+                type="button"
+                onClick={() => {
+                  const next = { ...draft, stage_visual: vis.id };
+                  setDraft(next);
+                  onSaveConfig(next);
+                }}
+                className={cn(
+                  'group relative flex flex-col justify-between rounded-xl border p-3.5 text-left transition-all',
+                  active
+                    ? 'border-emerald-400/50 bg-emerald-400/[0.08] text-zinc-100'
+                    : 'border-white/[0.07] bg-zinc-950/60 text-zinc-300 hover:border-white/20 hover:bg-white/[0.04]'
+                )}
+              >
+                <div>
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="font-mono text-[9px] tracking-wider text-zinc-500">
+                      {vis.tag}
+                    </span>
+                    {active ? (
+                      <span className="inline-flex h-4 w-4 items-center justify-center rounded-full bg-emerald-400/20 text-emerald-300">
+                        <Check className="h-2.5 w-2.5" />
+                      </span>
+                    ) : (
+                      <Sparkles className="h-3 w-3 text-zinc-600 opacity-0 transition-opacity group-hover:opacity-100" />
+                    )}
+                  </div>
+                  <div className="mt-1.5 text-xs font-semibold text-zinc-100">{vis.label}</div>
+                  <p className="mt-1 text-[11px] leading-relaxed text-zinc-500">{vis.desc}</p>
+                </div>
+              </button>
+            );
+          })}
+        </div>
+      </SectionCard>
 
       <div className="grid grid-cols-1 gap-5 lg:grid-cols-2">
         {/* API Credentials */}
