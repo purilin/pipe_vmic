@@ -508,7 +508,16 @@ export function SpeakView({
                     setSlashIdx((i) => (i - 1 + slashOptions.length) % slashOptions.length);
                     return;
                   }
-                  if (e.key === 'Tab' || (e.key === 'Enter' && !e.shiftKey && !e.ctrlKey && !e.metaKey)) {
+                  if (e.key === 'Tab') {
+                    e.preventDefault();
+                    if (e.shiftKey) {
+                      setSlashIdx((i) => (i - 1 + slashOptions.length) % slashOptions.length);
+                    } else {
+                      setSlashIdx((i) => (i + 1) % slashOptions.length);
+                    }
+                    return;
+                  }
+                  if (e.key === 'Enter' && !e.shiftKey && !e.ctrlKey && !e.metaKey) {
                     e.preventDefault();
                     applySlashOption(slashOptions[slashIdx] ?? slashOptions[0]);
                     return;
@@ -525,7 +534,7 @@ export function SpeakView({
                   handleSend(e.ctrlKey || e.metaKey);
                 }
               }}
-              placeholder="直接打字 · 输入 / 选语气或注音（如 /l 笑声、/hang2 注音，Tab/回车插入）· 也可直接写 @hang2"
+              placeholder="直接打字 · 输入 / 选语气或注音（Tab / Shift+Tab 切换，Enter 插入）· 也可直接写 @hang2"
               className="w-full resize-none bg-transparent text-[15px] leading-relaxed text-zinc-100 placeholder-zinc-600 outline-none"
             />
 
@@ -540,7 +549,7 @@ export function SpeakView({
                   className="mt-2 rounded-xl border border-white/15 bg-[#141419]/98 p-1.5 shadow-2xl backdrop-blur-xl"
                 >
                   <div className="mb-1 flex items-center justify-between px-2 py-0.5 text-[10px] text-zinc-500">
-                    <span>键盘快捷插入（↑↓ 选择 · Tab / Enter 插入 · Esc 关闭）</span>
+                    <span>键盘快捷插入（Tab / Shift+Tab 切换 · Enter 插入 · Esc 关闭）</span>
                     <span className="font-mono">/{activeSlash.query}</span>
                   </div>
                   <div className="grid grid-cols-1 gap-0.5 sm:grid-cols-2">

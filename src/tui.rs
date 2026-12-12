@@ -447,12 +447,13 @@ pub async fn run_tui(engine: Arc<FishVMicEngine>, enable_wivrn: bool) -> Result<
                         }
                     }
                     KeyCode::Tab => {
-                        if let Some((cmd, _)) = cmds.get(state.slash_selected) {
-                            state.input = if *cmd == "/import" {
-                                format!("{cmd} ")
-                            } else {
-                                cmd.to_string()
-                            };
+                        if !cmds.is_empty() {
+                            state.slash_selected = (state.slash_selected + 1) % cmds.len();
+                        }
+                    }
+                    KeyCode::BackTab => {
+                        if !cmds.is_empty() {
+                            state.slash_selected = (state.slash_selected + cmds.len() - 1) % cmds.len();
                         }
                     }
                     KeyCode::Backspace => {
