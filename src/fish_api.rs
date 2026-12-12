@@ -11,6 +11,47 @@ use tokio_tungstenite::tungstenite::Message;
 
 const SUPPORTED_PCM_RATES: &[u32] = &[8000, 16000, 24000, 32000, 44100];
 
+/// Legacy Fish Audio S1 uses `(tag)` syntax whereas S2/S3/Drama-3 use `[tag]`.
+fn convert_brackets_to_s1_parens(text: &str) -> String {
+    let mut out = String::with_capacity(text.len());
+    let bytes = text.as_bytes();
+    let mut i = 0;
+    while i < bytes.len() {
+        if bytes[i] == b'[' {
+            if let Some(rel_end) = text[i + 1..].find(']') {
+                let inner = &text[i + 1..i + 1 + rel_end];
+                if !inner.is_empty()
+                    && inner.len() <= 32
+                    && inner
+                        .bytes()
+                        .all(|b| b.is_ascii_alphanumeric() || b == b' ' || b == b'-' || b == b'_')
+                {
+                    out.push('(');
+                    out.push_str(inner);
+                    out.push(')');
+                    i = i + 1 + rel_end + 1;
+                    continue;
+                }
+            }
+        }
+        let ch = text[i..].chars().next().unwrap();
+        out.push(ch);
+        i += ch.len_utf8();
+    }
+    out
+}
+
+pub fn build_shared_http_client() -> Client {
+    Client::builder()
+        .connect_timeout(std::time::Duration::from_secs(10))
+        .timeout(std::time::Duration::from_secs(90))
+        .pool_idle_timeout(std::time::Duration::from_secs(90))
+        .tcp_keepalive(std::time::Duration::from_secs(30))
+        .tcp_nodelay(true)
+        .build()
+        .unwrap_or_else(|_| Client::new())
+}
+
 pub fn resolve_fish_pcm_rate(requested: u32) -> u32 {
     if SUPPORTED_PCM_RATES.contains(&requested) {
         requested
@@ -139,7 +180,12 @@ impl TTSRequestParams {
 
     pub fn to_json_payload(&self) -> serde_json::Value {
         let mut map = serde_json::Map::new();
-        map.insert("text".into(), serde_json::json!(self.text));
+        let effective_text = if self.model == "s1" {
+            convert_brackets_to_s1_parens(&self.text)
+        } else {
+            self.text.clone()
+        };
+        map.insert("text".into(), serde_json::json!(effective_text));
         map.insert("format".into(), serde_json::json!("pcm"));
         map.insert("sample_rate".into(), serde_json::json!(self.resolved_pcm_rate()));
         map.insert("latency".into(), serde_json::json!(self.latency));
@@ -193,10 +239,10 @@ pub struct FishAudioClient {
 
 impl FishAudioClient {
     pub fn new(api_key: String, api_base: String) -> Self {
-        let http = Client::builder()
-            .timeout(std::time::Duration::from_secs(90))
-            .build()
-            .unwrap_or_else(|_| Client::new());
+        Self::with_http(api_key, api_base, build_shared_http_client())
+    }
+
+    pub fn with_http(api_key: String, api_base: String, http: Client) -> Self {
         Self {
             api_key,
             api_base: api_base.trim_end_matches('/').to_string(),
@@ -207,7 +253,7 @@ impl FishAudioClient {
     fn require_key(&self) -> Result<&str> {
         if self.api_key.trim().is_empty() {
             return Err(anyhow!(
-                "尚未配置 Fish Audio API Key，请在「设置」页或 `fish-vmic config set api_key <KEY>` 中填写。"
+                "尚未配置 Fish Audio API Key，请在「设置」页或 `pipe-vmic config set api_key <KEY>` 中填写。"
             ));
         }
         Ok(self.api_key.trim())

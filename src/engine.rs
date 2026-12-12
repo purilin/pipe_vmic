@@ -1,13 +1,14 @@
 use anyhow::{anyhow, Result};
 use chrono::Local;
 use serde::{Deserialize, Serialize};
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::collections::HashMap;
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, RwLock};
 use std::time::{Duration, Instant};
 use tokio::sync::{broadcast, mpsc, Mutex};
 
 use crate::config::{load_config, save_config, AppConfig};
-use crate::fish_api::{ASRResult, FishAudioClient, TTSRequestParams, VoiceModelInfo};
+use crate::fish_api::{build_shared_http_client, ASRResult, FishAudioClient, TTSRequestParams, VoiceModelInfo};
 use crate::pipewire::{decode_audio_to_pcm_s16, encode_wav_s16, PipeWireVirtualMic};
 use crate::wivrn::{
     get_default_source_id, inspect_wivrn_status, link_vmic_to_capture_node, set_default_source,
@@ -71,9 +72,12 @@ pub struct FishVMicEngine {
     pub history: RwLock<Vec<SpeechRecord>>,
     pub events: broadcast::Sender<EngineEvent>,
 
+    http: reqwest::Client,
     speak_lock: Mutex<()>,
     cancel_speak: AtomicBool,
     cancel_preview: AtomicBool,
+    preview_gen: AtomicU64,
+    preview_cache: std::sync::Mutex<HashMap<String, Vec<u8>>>,
     muted: AtomicBool,
     ptt_active: AtomicBool,
     ptt_samples: std::sync::Mutex<Vec<i16>>,
@@ -102,9 +106,12 @@ impl FishVMicEngine {
             vmic,
             history: RwLock::new(Vec::new()),
             events,
+            http: build_shared_http_client(),
             speak_lock: Mutex::new(()),
             cancel_speak: AtomicBool::new(false),
             cancel_preview: AtomicBool::new(false),
+            preview_gen: AtomicU64::new(0),
+            preview_cache: std::sync::Mutex::new(HashMap::new()),
             muted: AtomicBool::new(false),
             ptt_active: AtomicBool::new(false),
             ptt_samples: std::sync::Mutex::new(Vec::new()),
@@ -116,7 +123,7 @@ impl FishVMicEngine {
 
     pub fn make_client(&self) -> FishAudioClient {
         let cfg = self.config.read().unwrap();
-        FishAudioClient::new(cfg.resolved_api_key(), cfg.resolved_api_base())
+        FishAudioClient::with_http(cfg.resolved_api_key(), cfg.resolved_api_base(), self.http.clone())
     }
 
     pub fn get_config(&self) -> AppConfig {
@@ -174,6 +181,7 @@ impl FishVMicEngine {
     }
 
     pub fn stop_preview(&self) {
+        self.preview_gen.fetch_add(1, Ordering::Relaxed);
         self.cancel_preview.store(true, Ordering::Relaxed);
         self.vmic.clear_monitor();
         let _ = self.events.send(EngineEvent::Preview { model_id: None });
@@ -367,8 +375,9 @@ impl FishVMicEngine {
 
     /// Free headphone-only preview (never leaks into virtual microphone).
     pub async fn preview_model(&self, model: &VoiceModelInfo, wait_drain: bool) -> Result<String> {
-        self.stop_preview();
+        let my_gen = self.preview_gen.fetch_add(1, Ordering::Relaxed) + 1;
         self.cancel_preview.store(false, Ordering::Relaxed);
+        self.vmic.clear_monitor();
         let client = self.make_client();
 
         let target = if !model.has_preview && !model.id.is_empty() {
@@ -377,46 +386,69 @@ impl FishVMicEngine {
             model.clone()
         };
 
+        if self.preview_gen.load(Ordering::Relaxed) != my_gen {
+            return Ok("已切换试听".into());
+        }
+
         let _ = self.events.send(EngineEvent::Preview {
             model_id: Some(target.id.clone()),
         });
 
-        // Try official sample audio URLs first (zero API credit); if any fails (e.g. 403/404 or decode error),
-        // gracefully fall back to s3-pro-free below instead of failing silently.
+        let rate = self.vmic.sample_rate;
+        let ch = self.vmic.channels;
+
+        // Try official sample audio URLs first (zero API credit, cached in RAM for instant replay)
         for sample in target.samples.iter().filter(|s| !s.audio.is_empty()) {
-            if self.cancel_preview.load(Ordering::Relaxed) {
-                let _ = self.events.send(EngineEvent::Preview { model_id: None });
+            if self.preview_gen.load(Ordering::Relaxed) != my_gen || self.cancel_preview.load(Ordering::Relaxed) {
                 return Ok("已取消试听".into());
             }
-            if let Ok(audio_bytes) = client.download_sample_audio(&sample.audio).await {
-                if self.cancel_preview.load(Ordering::Relaxed) {
-                    let _ = self.events.send(EngineEvent::Preview { model_id: None });
+
+            let cache_key = format!("{}@{}:{}", sample.audio, rate, ch);
+            let cached_pcm = self.preview_cache.lock().unwrap().get(&cache_key).cloned();
+
+            let pcm_opt = if let Some(pcm) = cached_pcm {
+                Some(pcm)
+            } else if let Ok(audio_bytes) = client.download_sample_audio(&sample.audio).await {
+                if self.preview_gen.load(Ordering::Relaxed) != my_gen || self.cancel_preview.load(Ordering::Relaxed) {
                     return Ok("已取消试听".into());
                 }
-                let rate = self.vmic.sample_rate;
-                let ch = self.vmic.channels;
-                if let Ok(Ok(pcm)) = tokio::task::spawn_blocking(move || {
-                    decode_audio_to_pcm_s16(&audio_bytes, rate, ch)
-                })
-                .await
-                {
-                    if !pcm.is_empty() {
-                        let vmic = Arc::clone(&self.vmic);
-                        let _ = tokio::task::spawn_blocking(move || {
-                            vmic.write_monitor_only_pcm_s16(&pcm, rate, ch);
-                            if wait_drain {
-                                vmic.wait_until_monitor_drained(45.0);
+                match tokio::task::spawn_blocking(move || decode_audio_to_pcm_s16(&audio_bytes, rate, ch)).await {
+                    Ok(Ok(pcm)) if !pcm.is_empty() => {
+                        let mut cache = self.preview_cache.lock().unwrap();
+                        if cache.len() >= 24 {
+                            if let Some(k) = cache.keys().next().cloned() {
+                                cache.remove(&k);
                             }
-                        })
-                        .await;
-                        let _ = self.events.send(EngineEvent::Preview { model_id: None });
-                        return Ok(if sample.text.is_empty() {
-                            target.title
-                        } else {
-                            sample.text.clone()
-                        });
+                        }
+                        cache.insert(cache_key, pcm.clone());
+                        Some(pcm)
                     }
+                    _ => None,
                 }
+            } else {
+                None
+            };
+
+            if let Some(pcm) = pcm_opt {
+                if self.preview_gen.load(Ordering::Relaxed) != my_gen || self.cancel_preview.load(Ordering::Relaxed) {
+                    return Ok("已取消试听".into());
+                }
+                let vmic = Arc::clone(&self.vmic);
+                let _ = tokio::task::spawn_blocking(move || {
+                    vmic.write_monitor_only_pcm_s16(&pcm, rate, ch);
+                    if wait_drain {
+                        vmic.wait_until_monitor_drained(45.0);
+                    }
+                })
+                .await;
+                if self.preview_gen.load(Ordering::Relaxed) == my_gen {
+                    let _ = self.events.send(EngineEvent::Preview { model_id: None });
+                }
+                return Ok(if sample.text.is_empty() {
+                    target.title
+                } else {
+                    sample.text.clone()
+                });
             }
         }
 
@@ -461,7 +493,9 @@ impl FishVMicEngine {
             let vmic = Arc::clone(&self.vmic);
             tokio::task::spawn_blocking(move || vmic.wait_until_monitor_drained(45.0)).await?;
         }
-        let _ = self.events.send(EngineEvent::Preview { model_id: None });
+        if self.preview_gen.load(Ordering::Relaxed) == my_gen {
+            let _ = self.events.send(EngineEvent::Preview { model_id: None });
+        }
         Ok(test_text)
     }
 

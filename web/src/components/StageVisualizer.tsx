@@ -1,10 +1,9 @@
 import React, { useEffect, useRef } from 'react';
 import type { StageVisualId } from '../types';
+import { audioLevels } from '../audioLevels';
 
 interface StageVisualizerProps {
   mode: StageVisualId;
-  outLevel: number;
-  inLevel: number;
   muted: boolean;
   ptt: boolean;
   vad: boolean;
@@ -22,8 +21,6 @@ interface Particle {
 
 export function StageVisualizer({
   mode,
-  outLevel,
-  inLevel,
   muted,
   ptt,
   vad,
@@ -50,8 +47,6 @@ export function StageVisualizer({
   });
 
   stRef.current.mode = mode;
-  stRef.current.out = outLevel;
-  stRef.current.inp = inLevel;
   stRef.current.muted = muted;
   stRef.current.ptt = ptt;
   stRef.current.vad = vad;
@@ -455,6 +450,9 @@ export function StageVisualizer({
       ctx.clearRect(0, 0, w, h);
 
       const s = stRef.current;
+      const lvls = audioLevels.get();
+      s.out = lvls.out;
+      s.inp = lvls.in;
       s.smoothOut += (s.out - s.smoothOut) * 0.18;
       s.smoothIn += (s.inp - s.smoothIn) * 0.18;
       s.keyImpulse *= 0.88;
@@ -489,8 +487,24 @@ export function StageVisualizer({
       raf = requestAnimationFrame(render);
     };
 
-    raf = requestAnimationFrame(render);
-    return () => cancelAnimationFrame(raf);
+    const onVisChange = () => {
+      if (document.hidden) {
+        if (raf) {
+          cancelAnimationFrame(raf);
+          raf = 0;
+        }
+      } else if (!raf) {
+        raf = requestAnimationFrame(render);
+      }
+    };
+    document.addEventListener('visibilitychange', onVisChange);
+    if (!document.hidden) {
+      raf = requestAnimationFrame(render);
+    }
+    return () => {
+      document.removeEventListener('visibilitychange', onVisChange);
+      if (raf) cancelAnimationFrame(raf);
+    };
   }, []);
 
   return (

@@ -115,7 +115,7 @@ pub async fn run_web_server(engine: Arc<FishVMicEngine>, port: u16, open_browser
     let addr = SocketAddr::from(([127, 0, 0, 1], port));
     let url = format!("http://{addr}");
     println!("◆ FishAudio PipeWire Virtual Mic Web UI 已启动: {url}");
-    println!("  按 Ctrl+C 退出服务并自动清理虚拟麦克风节点。");
+    println!("  虚拟麦克风节点已开启持久化（服务重启不断线），按 Ctrl+C 退出。");
 
     if open_browser {
         let u = url.clone();
@@ -142,20 +142,42 @@ async fn handle_ws(socket: WebSocket, engine: Arc<FishVMicEngine>) {
     let (mut sender, mut receiver) = socket.split();
     let mut rx = engine.events.subscribe();
 
-    let mut ticker = tokio::time::interval(Duration::from_millis(33)); // ~30fps live telemetry
+    let mut ticker = tokio::time::interval(Duration::from_millis(33)); // 30fps active, 4fps silent idle
+    let mut idle_ticks: u32 = 0;
+    let mut last_flags: (u32, bool, bool, bool, bool) = (0, false, false, false, false);
     loop {
         tokio::select! {
             _ = ticker.tick() => {
+                let out_lvl = engine.vmic.output_level();
+                let in_lvl = engine.vmic.capture_level();
+                let node_id = engine.vmic.node_id();
+                let muted = engine.is_muted();
+                let ptt = engine.is_ptt_active();
+                let vad = engine.is_vad_active();
+                let wivrn = engine.is_wivrn_active();
+                let flags = (node_id, muted, ptt, vad, wivrn);
+
+                let active = out_lvl > 0.001 || in_lvl > 0.001 || ptt || vad || flags != last_flags;
+                if !active {
+                    idle_ticks += 1;
+                    if idle_ticks > 3 && idle_ticks % 8 != 0 {
+                        continue;
+                    }
+                } else {
+                    idle_ticks = 0;
+                    last_flags = flags;
+                }
+
                 let payload = serde_json::json!({
                     "type": "meter",
-                    "out": engine.vmic.output_level(),
-                    "in": engine.vmic.capture_level(),
-                    "node_id": engine.vmic.node_id(),
+                    "out": out_lvl,
+                    "in": in_lvl,
+                    "node_id": node_id,
                     "state": engine.vmic.state(),
-                    "muted": engine.is_muted(),
-                    "ptt": engine.is_ptt_active(),
-                    "vad": engine.is_vad_active(),
-                    "wivrn": engine.is_wivrn_active(),
+                    "muted": muted,
+                    "ptt": ptt,
+                    "vad": vad,
+                    "wivrn": wivrn,
                 });
                 if sender.send(Message::Text(payload.to_string())).await.is_err() {
                     break;

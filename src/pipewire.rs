@@ -316,7 +316,7 @@ pub fn convert_pcm_s16(
         return ch_converted;
     }
 
-    // Linear interpolation resampling per channel
+    // 4-point Catmull-Rom cubic Hermite resampling per channel (cleaner highs for 44.1k -> 48k)
     let ch = dst_ch as usize;
     let in_frames = ch_converted.len() / ch;
     if in_frames < 2 {
@@ -325,16 +325,29 @@ pub fn convert_pcm_s16(
     let out_frames = ((in_frames as f64) * (dst_rate as f64) / (src_rate as f64)).round() as usize;
     let mut out = Vec::with_capacity(out_frames * ch);
     let ratio = (in_frames - 1) as f64 / (out_frames.saturating_sub(1).max(1)) as f64;
+    let last_frame = in_frames - 1;
 
     for i in 0..out_frames {
         let pos = (i as f64) * ratio;
         let idx = (pos.floor() as usize).min(in_frames - 2);
-        let frac = pos - (idx as f64);
+        let t = pos - (idx as f64);
+        let t2 = t * t;
+        let t3 = t2 * t;
+        let i0 = idx.saturating_sub(1);
+        let i1 = idx;
+        let i2 = (idx + 1).min(last_frame);
+        let i3 = (idx + 2).min(last_frame);
         for c in 0..ch {
-            let a = ch_converted[idx * ch + c] as f64;
-            let b = ch_converted[(idx + 1) * ch + c] as f64;
-            let v = (a + (b - a) * frac).round().clamp(-32768.0, 32767.0) as i16;
-            out.push(v);
+            let y0 = ch_converted[i0 * ch + c] as f64;
+            let y1 = ch_converted[i1 * ch + c] as f64;
+            let y2 = ch_converted[i2 * ch + c] as f64;
+            let y3 = ch_converted[i3 * ch + c] as f64;
+            let v = 0.5
+                * ((2.0 * y1)
+                    + (-y0 + y2) * t
+                    + (2.0 * y0 - 5.0 * y1 + 4.0 * y2 - y3) * t2
+                    + (-y0 + 3.0 * y1 - 3.0 * y2 + y3) * t3);
+            out.push(v.round().clamp(-32768.0, 32767.0) as i16);
         }
     }
     out

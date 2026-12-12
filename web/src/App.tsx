@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { motion } from 'framer-motion';
 import {
   MessageSquare,
@@ -13,6 +13,7 @@ import {
 } from 'lucide-react';
 import { Toaster, toast } from 'sonner';
 import { api } from './api';
+import { audioLevels } from './audioLevels';
 import type { AppConfig, SpeechRecord, TelemetryState } from './types';
 import { cn, SPRING_SNAPPY } from './components/ui';
 import { SpeakView } from './components/SpeakView';
@@ -97,16 +98,36 @@ export default function App() {
         try {
           const msg = JSON.parse(ev.data);
           if (msg.type === 'meter') {
-            setTelemetry({
-              connected: true,
-              out: msg.out ?? 0,
-              in: msg.in ?? 0,
-              node_id: msg.node_id ?? 0,
-              state: msg.state ?? 'ready',
-              muted: Boolean(msg.muted),
-              ptt: Boolean(msg.ptt),
-              vad: Boolean(msg.vad),
-              wivrn: Boolean(msg.wivrn),
+            audioLevels.set(msg.out ?? 0, msg.in ?? 0);
+            const nextNodeId = msg.node_id ?? 0;
+            const nextState = msg.state ?? 'ready';
+            const nextMuted = Boolean(msg.muted);
+            const nextPtt = Boolean(msg.ptt);
+            const nextVad = Boolean(msg.vad);
+            const nextWivrn = Boolean(msg.wivrn);
+            setTelemetry((prev) => {
+              if (
+                prev.connected &&
+                prev.node_id === nextNodeId &&
+                prev.state === nextState &&
+                prev.muted === nextMuted &&
+                prev.ptt === nextPtt &&
+                prev.vad === nextVad &&
+                prev.wivrn === nextWivrn
+              ) {
+                return prev;
+              }
+              return {
+                connected: true,
+                out: 0,
+                in: 0,
+                node_id: nextNodeId,
+                state: nextState,
+                muted: nextMuted,
+                ptt: nextPtt,
+                vad: nextVad,
+                wivrn: nextWivrn,
+              };
             });
           } else if (msg.type === 'status') {
             setStatusText(msg.text || '');
@@ -134,11 +155,25 @@ export default function App() {
     };
   }, []);
 
+  const saveTimerRef = useRef<number | null>(null);
   const handleSaveConfig = async (next: AppConfig, silent = false) => {
     setConfig(next);
+    if (silent) {
+      if (saveTimerRef.current) window.clearTimeout(saveTimerRef.current);
+      saveTimerRef.current = window.setTimeout(() => {
+        api.saveConfig(next).catch((e) => {
+          toast.error(e instanceof Error ? e.message : String(e));
+        });
+      }, 120);
+      return;
+    }
+    if (saveTimerRef.current) {
+      window.clearTimeout(saveTimerRef.current);
+      saveTimerRef.current = null;
+    }
     try {
       await api.saveConfig(next);
-      if (!silent) toast.success('配置已保存并即时生效');
+      toast.success('配置已保存并即时生效');
     } catch (e) {
       toast.error(e instanceof Error ? e.message : String(e));
     }

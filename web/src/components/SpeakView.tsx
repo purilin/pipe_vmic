@@ -41,6 +41,7 @@ import {
   SpringSwitch,
 } from './ui';
 import { StageVisualizer } from './StageVisualizer';
+import { audioLevels } from '../audioLevels';
 
 interface SpeakViewProps {
   config: AppConfig;
@@ -183,6 +184,66 @@ interface ActiveSlashInfo {
   startOffset: number;
   endOffset: number;
   query: string;
+}
+
+
+/**
+ * Zero-rerender 30fps OUT/IN meter bars (mutates DOM refs directly via audioLevels subscription).
+ */
+function LiveLevelMeters() {
+  const outBarRef = useRef<HTMLDivElement | null>(null);
+  const outPctRef = useRef<HTMLSpanElement | null>(null);
+  const inBarRef = useRef<HTMLDivElement | null>(null);
+  const inPctRef = useRef<HTMLSpanElement | null>(null);
+
+  useEffect(() => {
+    return audioLevels.subscribe((out, inp) => {
+      if (outBarRef.current) {
+        outBarRef.current.style.width = `${Math.min(100, Math.round(out * 140))}%`;
+      }
+      if (outPctRef.current) {
+        outPctRef.current.textContent = `${Math.round(out * 100)}%`;
+      }
+      if (inBarRef.current) {
+        inBarRef.current.style.width = `${Math.min(100, Math.round(inp * 140))}%`;
+      }
+      if (inPctRef.current) {
+        inPctRef.current.textContent = `${Math.round(inp * 100)}%`;
+      }
+    });
+  }, []);
+
+  return (
+    <div className="space-y-2 rounded-xl border border-white/[0.06] bg-zinc-950/60 p-3">
+      <div className="space-y-1">
+        <div className="flex justify-between font-mono text-[10px] text-zinc-500">
+          <span>OUT 虚拟麦</span>
+          <span ref={outPctRef}>0%</span>
+        </div>
+        <div className="h-1.5 w-full overflow-hidden rounded-full bg-zinc-900">
+          <div
+            ref={outBarRef}
+            className="h-full rounded-full bg-emerald-400 transition-[width] duration-75"
+            style={{ width: '0%' }}
+          />
+        </div>
+      </div>
+
+      <div className="space-y-1">
+        <div className="flex justify-between font-mono text-[10px] text-zinc-500">
+          <span>IN 物理麦</span>
+          <span ref={inPctRef}>0%</span>
+        </div>
+        <div className="h-1.5 w-full overflow-hidden rounded-full bg-zinc-900">
+          <div
+            ref={inBarRef}
+            className="h-full rounded-full bg-amber-400 transition-[width] duration-75"
+            style={{ width: '0%' }}
+          />
+        </div>
+      </div>
+    </div>
+  );
 }
 
 export function SpeakView({
@@ -707,8 +768,6 @@ export function SpeakView({
         <div className="relative flex-1 overflow-hidden">
           <StageVisualizer
             mode={(config.stage_visual || 'resonance') as StageVisualId}
-            outLevel={telemetry.out}
-            inLevel={telemetry.in}
             muted={telemetry.muted}
             ptt={telemetry.ptt}
             vad={telemetry.vad}
@@ -1241,33 +1300,7 @@ export function SpeakView({
               </button>
             </div>
 
-            <div className="space-y-2 rounded-xl border border-white/[0.06] bg-zinc-950/60 p-3">
-              <div className="space-y-1">
-                <div className="flex justify-between font-mono text-[10px] text-zinc-500">
-                  <span>OUT 虚拟麦</span>
-                  <span>{Math.round(telemetry.out * 100)}%</span>
-                </div>
-                <div className="h-1.5 w-full overflow-hidden rounded-full bg-zinc-900">
-                  <div
-                    className="h-full rounded-full bg-emerald-400 transition-all duration-75"
-                    style={{ width: `${Math.min(100, Math.round(telemetry.out * 140))}%` }}
-                  />
-                </div>
-              </div>
-
-              <div className="space-y-1">
-                <div className="flex justify-between font-mono text-[10px] text-zinc-500">
-                  <span>IN 物理麦</span>
-                  <span>{Math.round(telemetry.in * 100)}%</span>
-                </div>
-                <div className="h-1.5 w-full overflow-hidden rounded-full bg-zinc-900">
-                  <div
-                    className="h-full rounded-full bg-amber-400 transition-all duration-75"
-                    style={{ width: `${Math.min(100, Math.round(telemetry.in * 140))}%` }}
-                  />
-                </div>
-              </div>
-            </div>
+            <LiveLevelMeters />
           </div>
 
           {/* Real-time Voice Rack */}
