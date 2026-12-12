@@ -9,12 +9,11 @@ import {
   Volume2,
   Zap,
   Headphones,
-  Clock,
   Sliders,
   Languages,
   Plus,
   CornerDownLeft,
-  ChevronDown,
+  Activity,
 } from 'lucide-react';
 import { toast } from 'sonner';
 import { api } from '../api';
@@ -28,12 +27,10 @@ import {
 } from '../types';
 import {
   cn,
-  SPRING_GENTLE,
   SPRING_SNAPPY,
   SegmentedControl,
   SliderRow,
   SpringSwitch,
-  VoiceWaveCanvas,
 } from './ui';
 
 interface SpeakViewProps {
@@ -76,9 +73,6 @@ function expandInlinePhonemes(raw: string): string {
   );
 }
 
-/**
- * Renders raw Fish Audio markup cleanly in quick phrases and speech history.
- */
 function RichSpeechText({ text }: { text: string }) {
   const parts = text.split(TOKEN_REGEX);
   return (
@@ -118,7 +112,183 @@ function RichSpeechText({ text }: { text: string }) {
   );
 }
 
-/** Serialize our contentEditable rich-chip editor back to raw Fish Audio text */
+/**
+ * 60fps Generative Acoustic Resonance Sculpture
+ * Precision studio orbital rings + 64-bar radial harmonic spectrum + subtle typing pulse
+ */
+function StudioResonanceOrb({
+  outLevel,
+  inLevel,
+  muted,
+  ptt,
+  vad,
+  pulseSeq,
+  size = 220,
+}: {
+  outLevel: number;
+  inLevel: number;
+  muted: boolean;
+  ptt: boolean;
+  vad: boolean;
+  pulseSeq: number;
+  size?: number;
+}) {
+  const canvasRef = useRef<HTMLCanvasElement | null>(null);
+  const stRef = useRef({
+    out: 0,
+    inp: 0,
+    smoothOut: 0,
+    smoothIn: 0,
+    keyImpulse: 0,
+    muted,
+    ptt,
+    vad,
+  });
+
+  stRef.current.out = outLevel;
+  stRef.current.inp = inLevel;
+  stRef.current.muted = muted;
+  stRef.current.ptt = ptt;
+  stRef.current.vad = vad;
+
+  useEffect(() => {
+    if (pulseSeq > 0) {
+      stRef.current.keyImpulse = Math.min(1, stRef.current.keyImpulse + 0.35);
+    }
+  }, [pulseSeq]);
+
+  useEffect(() => {
+    const canvas = canvasRef.current;
+    if (!canvas) return;
+    const ctx = canvas.getContext('2d');
+    if (!ctx) return;
+
+    let raf = 0;
+    let t = 0;
+
+    const render = () => {
+      const dpr = window.devicePixelRatio || 1;
+      const w = size;
+      const h = size;
+      if (canvas.width !== Math.floor(w * dpr) || canvas.height !== Math.floor(h * dpr)) {
+        canvas.width = Math.floor(w * dpr);
+        canvas.height = Math.floor(h * dpr);
+      }
+
+      ctx.save();
+      ctx.scale(dpr, dpr);
+      ctx.clearRect(0, 0, w, h);
+
+      const s = stRef.current;
+      s.smoothOut += (s.out - s.smoothOut) * 0.18;
+      s.smoothIn += (s.inp - s.smoothIn) * 0.18;
+      s.keyImpulse *= 0.88;
+      t += 0.018;
+
+      const cx = w / 2;
+      const cy = h / 2;
+      const baseR = w * 0.27;
+      const energy = s.muted
+        ? 0.02
+        : Math.min(
+            1,
+            0.06 + s.smoothOut * 3.2 + (s.ptt || s.vad ? s.smoothIn * 2.2 : 0) + s.keyImpulse * 0.25
+          );
+
+      const accent = s.ptt
+        ? [251, 191, 36]
+        : s.muted
+          ? [113, 113, 122]
+          : [52, 211, 153];
+
+      // Ambient studio radial halo
+      const grad = ctx.createRadialGradient(cx, cy, baseR * 0.2, cx, cy, baseR * 1.65);
+      grad.addColorStop(0, `rgba(${accent[0]}, ${accent[1]}, ${accent[2]}, ${0.14 * energy + 0.03})`);
+      grad.addColorStop(0.6, `rgba(255, 255, 255, ${0.03 * energy})`);
+      grad.addColorStop(1, 'rgba(0, 0, 0, 0)');
+      ctx.fillStyle = grad;
+      ctx.beginPath();
+      ctx.arc(cx, cy, baseR * 1.65, 0, Math.PI * 2);
+      ctx.fill();
+
+      // Precision dashed outer dial ring (Braun / Teenage Engineering vibe)
+      ctx.save();
+      ctx.translate(cx, cy);
+      ctx.rotate(t * 0.12);
+      ctx.strokeStyle = 'rgba(255, 255, 255, 0.09)';
+      ctx.lineWidth = 1;
+      ctx.setLineDash([2, 6]);
+      ctx.beginPath();
+      ctx.arc(0, 0, baseR * 1.48, 0, Math.PI * 2);
+      ctx.stroke();
+      ctx.restore();
+
+      // 64 radial harmonic spectrum bars
+      const bars = 64;
+      for (let i = 0; i < bars; i++) {
+        const angle = (i / bars) * Math.PI * 2 - Math.PI / 2;
+        const harmonic =
+          Math.sin(i * 0.35 + t * 2.4) * 0.5 +
+          Math.cos(i * 0.7 - t * 1.7) * 0.35 +
+          Math.sin(i * 0.15 + t * 0.9) * 0.15;
+        const barLen = 4 + Math.abs(harmonic) * (baseR * 0.48) * energy;
+        const r0 = baseR * 0.98;
+        const r1 = r0 + barLen;
+
+        ctx.strokeStyle =
+          i % 8 === 0
+            ? `rgba(250, 250, 250, ${0.32 + energy * 0.45})`
+            : `rgba(${accent[0]}, ${accent[1]}, ${accent[2]}, ${0.22 + energy * 0.58})`;
+        ctx.lineWidth = i % 8 === 0 ? 1.6 : 1.15;
+        ctx.lineCap = 'round';
+        ctx.beginPath();
+        ctx.moveTo(cx + Math.cos(angle) * r0, cy + Math.sin(angle) * r0);
+        ctx.lineTo(cx + Math.cos(angle) * r1, cy + Math.sin(angle) * r1);
+        ctx.stroke();
+      }
+
+      // Organic breathing inner contour ring
+      ctx.beginPath();
+      const steps = 96;
+      for (let i = 0; i <= steps; i++) {
+        const a = (i / steps) * Math.PI * 2;
+        const wobble =
+          (Math.sin(a * 3 + t * 2.1) * 3.5 + Math.cos(a * 5 - t * 1.6) * 2.2) * energy;
+        const r = baseR * 0.78 + wobble;
+        const x = cx + Math.cos(a) * r;
+        const y = cy + Math.sin(a) * r;
+        if (i === 0) ctx.moveTo(x, y);
+        else ctx.lineTo(x, y);
+      }
+      ctx.closePath();
+      ctx.strokeStyle = `rgba(250, 250, 250, ${0.45 + energy * 0.4})`;
+      ctx.lineWidth = 1.4;
+      ctx.stroke();
+
+      // Core studio center dot
+      ctx.fillStyle = `rgba(${accent[0]}, ${accent[1]}, ${accent[2]}, ${0.7 + energy * 0.3})`;
+      ctx.beginPath();
+      ctx.arc(cx, cy, 3 + energy * 3.5, 0, Math.PI * 2);
+      ctx.fill();
+
+      ctx.restore();
+      raf = requestAnimationFrame(render);
+    };
+
+    raf = requestAnimationFrame(render);
+    return () => cancelAnimationFrame(raf);
+  }, [size]);
+
+  return (
+    <canvas
+      ref={canvasRef}
+      style={{ width: size, height: size }}
+      className="block select-none"
+    />
+  );
+}
+
+/** Serialize contentEditable rich-chip editor back to raw Fish Audio string */
 function serializeEditor(root: HTMLElement | null): string {
   if (!root) return '';
   let out = '';
@@ -146,7 +316,6 @@ function serializeEditor(root: HTMLElement | null): string {
   return out;
 }
 
-/** Create an atomic visual chip DOM element inserted right inside the composer */
 function createTokenChip(kind: 'phoneme' | 'emotion', label: string, rawToken: string): HTMLSpanElement {
   const span = document.createElement('span');
   span.contentEditable = 'false';
@@ -185,21 +354,26 @@ export function SpeakView({
   const [hasContent, setHasContent] = useState(false);
   const [sending, setSending] = useState(false);
   const [pttBusy, setPttBusy] = useState(false);
-  const [paramsOpen, setParamsOpen] = useState(false);
+  const [pulseSeq, setPulseSeq] = useState(0);
 
-  // Keyboard-driven inline slash palette
+  // Inline `/` slash palette
   const [activeSlash, setActiveSlash] = useState<ActiveSlashInfo | null>(null);
   const [slashIdx, setSlashIdx] = useState(0);
 
-  // Phoneme drawer state (toggleable via Alt+P or Ctrl+;)
+  // Phoneme drawer (Alt+P / Ctrl+;)
   const [phonemeOpen, setPhonemeOpen] = useState(false);
   const [pinyinInput, setPinyinInput] = useState('');
   const [selectedTone, setSelectedTone] = useState<string>('2');
 
   const editorRef = useRef<HTMLDivElement | null>(null);
   const pinyinInputRef = useRef<HTMLInputElement | null>(null);
+  const transcriptEndRef = useRef<HTMLDivElement | null>(null);
   const isComposingRef = useRef(false);
   const savedRangeRef = useRef<Range | null>(null);
+
+  useEffect(() => {
+    transcriptEndRef.current?.scrollIntoView({ behavior: 'smooth' });
+  }, [history.length]);
 
   const slashOptions = useMemo<SlashOption[]>(() => {
     if (!activeSlash) return [];
@@ -282,6 +456,10 @@ export function SpeakView({
     sel.addRange(range);
   };
 
+  /**
+   * Robust slash detection: handles BOTH TextNode & ElementNode caret positions
+   * (after chips/newlines) AND both half-width `/` & full-width Chinese `／`.
+   */
   const detectSlashAtCaret = () => {
     const root = editorRef.current;
     const sel = window.getSelection();
@@ -296,21 +474,38 @@ export function SpeakView({
     }
     savedRangeRef.current = range.cloneRange();
 
-    if (range.startContainer.nodeType !== Node.TEXT_NODE) {
+    let textNode: Text | null = null;
+    let offset = 0;
+
+    if (range.startContainer.nodeType === Node.TEXT_NODE) {
+      textNode = range.startContainer as Text;
+      offset = range.startOffset;
+    } else if (range.startContainer.nodeType === Node.ELEMENT_NODE && range.startOffset > 0) {
+      let prev: Node | null = range.startContainer.childNodes[range.startOffset - 1] ?? null;
+      while (prev && prev.nodeType === Node.ELEMENT_NODE && !(prev as HTMLElement).dataset?.token) {
+        prev = prev.lastChild;
+      }
+      if (prev && prev.nodeType === Node.TEXT_NODE) {
+        textNode = prev as Text;
+        offset = textNode.textContent?.length ?? 0;
+      }
+    }
+
+    if (!textNode) {
       setActiveSlash(null);
       return;
     }
-    const textNode = range.startContainer as Text;
-    const before = (textNode.textContent || '').slice(0, range.startOffset);
-    const match = before.match(/\/([a-zA-Z0-9]*)$/);
+
+    const before = (textNode.textContent || '').slice(0, offset);
+    const match = before.match(/[\/／]([a-zA-Z0-9]*)$/);
     if (!match) {
       setActiveSlash(null);
       return;
     }
     setActiveSlash({
       node: textNode,
-      startOffset: range.startOffset - match[0].length,
-      endOffset: range.startOffset,
+      startOffset: offset - match[0].length,
+      endOffset: offset,
       query: match[1].toLowerCase(),
     });
   };
@@ -318,6 +513,7 @@ export function SpeakView({
   const syncEditorState = () => {
     const raw = serializeEditor(editorRef.current).trim();
     setHasContent(raw.length > 0);
+    setPulseSeq((n) => n + 1);
     detectSlashAtCaret();
   };
 
@@ -356,7 +552,6 @@ export function SpeakView({
     range.insertNode(spacer);
     range.insertNode(chip);
 
-    // Place caret cleanly right after the chip + zero-width anchor
     const after = document.createRange();
     after.setStartAfter(spacer);
     after.collapse(true);
@@ -366,9 +561,10 @@ export function SpeakView({
 
     setActiveSlash(null);
     setHasContent(true);
+    setPulseSeq((n) => n + 1);
   };
 
-  // ChatGPT-style global type-to-focus + Alt+P / Ctrl+; shortcut
+  // Global type-to-focus + Alt+P / Ctrl+; shortcut
   useEffect(() => {
     editorRef.current?.focus();
 
@@ -408,16 +604,9 @@ export function SpeakView({
       }
 
       if (e.ctrlKey || e.metaKey || e.altKey) return;
+      if (active?.tagName === 'BUTTON' && (e.key === ' ' || e.key === 'Enter')) return;
 
-      if (active?.tagName === 'BUTTON' && (e.key === ' ' || e.key === 'Enter')) {
-        return;
-      }
-
-      const isPrintable = e.key.length === 1;
-      const isIme = e.key === 'Process' || e.isComposing;
-      const isBackspace = e.key === 'Backspace';
-
-      if (isPrintable || isIme || isBackspace) {
+      if (e.key.length === 1 || e.key === 'Process' || e.isComposing || e.key === 'Backspace') {
         placeCaretAtEnd(el);
       }
     };
@@ -507,361 +696,254 @@ export function SpeakView({
   };
 
   return (
-    <div className="space-y-5">
-      {/* HERO COMPOSER CARD (Input-First Centerpiece) */}
-      <motion.div
-        layout
-        transition={SPRING_GENTLE}
-        className="overflow-visible rounded-2xl border border-white/[0.09] bg-[#111114]/95 shadow-2xl shadow-black/50"
-      >
-        {/* Slim Integrated Acoustic Header */}
-        <div className="relative flex h-14 items-center justify-between gap-4 overflow-hidden rounded-t-2xl border-b border-white/[0.06] bg-zinc-950/60 px-5">
-          <div className="z-10 flex items-center gap-2.5">
-            <span
-              className={cn(
-                'h-2 w-2 rounded-full transition-colors',
-                telemetry.ptt
-                  ? 'bg-amber-400 shadow-[0_0_10px_rgba(251,191,36,0.95)]'
-                  : telemetry.muted
-                    ? 'bg-zinc-600'
-                    : 'bg-emerald-400 shadow-[0_0_10px_rgba(52,211,153,0.9)]'
-              )}
-            />
-            <span className="text-xs font-medium text-zinc-100">
-              {config.reference_name || '默认音色'}
-            </span>
-            <span className="rounded-md bg-white/[0.06] px-1.5 py-0.5 font-mono text-[10px] text-zinc-400">
-              {config.tts_model} · {config.tts_transport.toUpperCase()}
-            </span>
-            {statusText && (
-              <span className="hidden text-[11px] text-zinc-400 sm:inline">{statusText}</span>
+    <div className="flex h-[calc(100vh-3.5rem)] w-full overflow-hidden">
+      {/* LEFT SIDEBAR: Presets & Quick Phrases */}
+      <aside className="hidden w-64 shrink-0 flex-col border-r border-white/[0.06] bg-[#0b0b0e]/75 backdrop-blur-md lg:flex">
+        <div className="flex-1 space-y-5 overflow-y-auto p-4">
+          {/* Presets */}
+          <div>
+            <div className="mb-2.5 flex items-center justify-between px-1">
+              <span className="flex items-center gap-1.5 text-[11px] font-medium tracking-wide text-zinc-400">
+                <Sparkles className="h-3.5 w-3.5 text-zinc-500" />
+                音色预设
+              </span>
+              <span className="font-mono text-[10px] text-zinc-600">{config.presets.length}</span>
+            </div>
+            <div className="space-y-1.5">
+              {config.presets.map((p, i) => {
+                const active =
+                  p.reference_id === config.reference_id && p.name === config.reference_name;
+                return (
+                  <motion.button
+                    key={`${p.name}-${i}`}
+                    whileTap={{ scale: 0.98 }}
+                    type="button"
+                    onClick={() => applyPreset(p)}
+                    className={cn(
+                      'flex w-full items-center justify-between rounded-xl border px-3 py-2 text-left transition-colors',
+                      active
+                        ? 'border-zinc-200/35 bg-white/[0.08] text-white'
+                        : 'border-white/[0.05] bg-white/[0.02] text-zinc-300 hover:border-white/15 hover:bg-white/[0.05]'
+                    )}
+                  >
+                    <div className="min-w-0">
+                      <div className="truncate text-xs font-medium">{p.name}</div>
+                      <div className="truncate font-mono text-[10px] text-zinc-500">
+                        {p.model} · {Number(p.speed).toFixed(2)}x
+                      </div>
+                    </div>
+                    {active && <Volume2 className="h-3.5 w-3.5 shrink-0 text-emerald-400" />}
+                  </motion.button>
+                );
+              })}
+            </div>
+          </div>
+
+          {/* Quick Phrases */}
+          <div className="border-t border-white/[0.06] pt-4">
+            <div className="mb-2.5 flex items-center justify-between px-1">
+              <span className="flex items-center gap-1.5 text-[11px] font-medium tracking-wide text-zinc-400">
+                <Zap className="h-3.5 w-3.5 text-zinc-500" />
+                快捷短语
+              </span>
+              <span className="text-[10px] text-zinc-600">点击即播</span>
+            </div>
+            <div className="space-y-1.5">
+              {config.quick_phrases.map((phrase, idx) => (
+                <motion.button
+                  key={`${phrase}-${idx}`}
+                  whileTap={{ scale: 0.98 }}
+                  type="button"
+                  onClick={() => handleSend(true, phrase)}
+                  className="block w-full rounded-xl border border-white/[0.05] bg-white/[0.02] px-3 py-2 text-left text-xs text-zinc-300 transition-colors hover:border-white/15 hover:bg-white/[0.06] hover:text-white"
+                >
+                  <RichSpeechText text={phrase} />
+                </motion.button>
+              ))}
+            </div>
+          </div>
+        </div>
+      </aside>
+
+      {/* CENTER STAGE: Generative Acoustic Sculpture + Transcript + Bottom Docked Composer */}
+      <section className="flex min-w-0 flex-1 flex-col">
+        {/* Scrollable Stage & Transcript */}
+        <div className="flex-1 overflow-y-auto px-4 py-6 sm:px-8">
+          <div className="mx-auto flex min-h-full max-w-2xl flex-col">
+            {history.length === 0 ? (
+              /* Empty State: Full Generative Studio Resonance Sculpture */
+              <div className="my-auto flex flex-col items-center justify-center py-6 text-center">
+                <motion.div
+                  initial={{ opacity: 0, scale: 0.92 }}
+                  animate={{ opacity: 1, scale: 1 }}
+                  transition={{ duration: 0.4, ease: [0.22, 1, 0.36, 1] }}
+                  className="relative flex items-center justify-center"
+                >
+                  <StudioResonanceOrb
+                    outLevel={telemetry.out}
+                    inLevel={telemetry.in}
+                    muted={telemetry.muted}
+                    ptt={telemetry.ptt}
+                    vad={telemetry.vad}
+                    pulseSeq={pulseSeq}
+                    size={228}
+                  />
+                </motion.div>
+
+                <div className="mt-3 space-y-1.5">
+                  <div className="flex items-center justify-center gap-2">
+                    <h2 className="text-base font-medium tracking-tight text-zinc-100">
+                      {config.reference_name || '默认音色'}
+                    </h2>
+                    <span className="rounded-md border border-white/10 bg-white/[0.04] px-2 py-0.5 font-mono text-[10px] text-zinc-400">
+                      {config.tts_model} · {config.tts_transport.toUpperCase()}
+                    </span>
+                  </div>
+                  <p className="text-xs text-zinc-500">
+                    {statusText || '虚拟麦克风已就绪 · 直接打字即可实时合成播报'}
+                  </p>
+                </div>
+
+                <div className="mt-6 flex flex-wrap items-center justify-center gap-2 font-mono text-[10px] text-zinc-500">
+                  <span className="rounded-lg border border-white/[0.06] bg-white/[0.02] px-2.5 py-1">
+                    / 呼出注音与语气
+                  </span>
+                  <span className="rounded-lg border border-white/[0.06] bg-white/[0.02] px-2.5 py-1">
+                    Tab 切换 · Enter 插入
+                  </span>
+                  <span className="rounded-lg border border-white/[0.06] bg-white/[0.02] px-2.5 py-1">
+                    Alt+P 注音抽屉
+                  </span>
+                </div>
+              </div>
+            ) : (
+              /* Active Conversation Stream with Compact Live Resonance Header */
+              <div className="flex flex-1 flex-col">
+                <div className="mb-5 flex items-center justify-between rounded-2xl border border-white/[0.06] bg-[#111114]/70 px-4 py-2 backdrop-blur-md">
+                  <div className="flex items-center gap-3">
+                    <StudioResonanceOrb
+                      outLevel={telemetry.out}
+                      inLevel={telemetry.in}
+                      muted={telemetry.muted}
+                      ptt={telemetry.ptt}
+                      vad={telemetry.vad}
+                      pulseSeq={pulseSeq}
+                      size={48}
+                    />
+                    <div className="leading-tight">
+                      <div className="text-xs font-medium text-zinc-100">
+                        {config.reference_name || '默认音色'}
+                      </div>
+                      <div className="font-mono text-[10px] text-zinc-500">
+                        {config.tts_model} · {statusText || '就绪'}
+                      </div>
+                    </div>
+                  </div>
+                  <span className="font-mono text-[10px] text-zinc-500">
+                    {history.length} 条播报
+                  </span>
+                </div>
+
+                <div className="space-y-3 pb-4">
+                  {history.map((item, idx) => (
+                    <motion.div
+                      key={`${item.timestamp}-${idx}`}
+                      initial={{ opacity: 0, y: 8 }}
+                      animate={{ opacity: 1, y: 0 }}
+                      transition={SPRING_SNAPPY}
+                      onClick={() => handleSend(false, item.text)}
+                      title="点击重播"
+                      className="group ml-auto max-w-[88%] cursor-pointer rounded-2xl border border-white/[0.07] bg-[#141418]/90 px-4 py-3 transition-colors hover:border-white/20 hover:bg-[#18181d]"
+                    >
+                      <div className="text-[14px] leading-relaxed text-zinc-100">
+                        <RichSpeechText text={item.text} />
+                      </div>
+                      <div className="mt-1.5 flex items-center justify-between gap-3 font-mono text-[10px] text-zinc-500">
+                        <span>
+                          {item.timestamp} · {item.voice_name} · {item.elapsed_ms}ms
+                        </span>
+                        <span className="text-zinc-400 opacity-0 transition-opacity group-hover:opacity-100">
+                          重播 ↵
+                        </span>
+                      </div>
+                    </motion.div>
+                  ))}
+                  <div ref={transcriptEndRef} />
+                </div>
+              </div>
             )}
-          </div>
-
-          <div className="pointer-events-none absolute inset-x-0 top-0 h-full opacity-75">
-            <VoiceWaveCanvas
-              outLevel={telemetry.out}
-              inLevel={telemetry.in}
-              muted={telemetry.muted}
-              ptt={telemetry.ptt}
-              vad={telemetry.vad}
-            />
-          </div>
-
-          <div className="z-10 flex items-center gap-2">
-            <span className="hidden font-mono text-[10px] text-zinc-500 sm:inline">
-              OUT {Math.round(telemetry.out * 100)}%
-            </span>
-            <button
-              type="button"
-              onClick={() => setParamsOpen((v) => !v)}
-              className={cn(
-                'inline-flex items-center gap-1 rounded-lg border px-2.5 py-1 text-[11px] transition-colors',
-                paramsOpen
-                  ? 'border-white/20 bg-white/[0.1] text-white'
-                  : 'border-white/[0.08] bg-white/[0.03] text-zinc-400 hover:text-zinc-100'
-              )}
-            >
-              <Sliders className="h-3 w-3" />
-              调音
-              <ChevronDown
-                className={cn('h-3 w-3 transition-transform', paramsOpen && 'rotate-180')}
-              />
-            </button>
           </div>
         </div>
 
-        {/* Collapsible Slim Voice Tuning Drawer */}
-        <AnimatePresence>
-          {paramsOpen && (
-            <motion.div
-              initial={{ opacity: 0, height: 0 }}
-              animate={{ opacity: 1, height: 'auto' }}
-              exit={{ opacity: 0, height: 0 }}
-              transition={SPRING_SNAPPY}
-              className="overflow-hidden border-b border-white/[0.06] bg-zinc-950/50"
-            >
-              <div className="grid grid-cols-1 gap-4 px-5 py-4 sm:grid-cols-2 lg:grid-cols-4">
-                <div className="space-y-1.5">
-                  <div className="flex items-center justify-between text-xs">
-                    <span className="text-zinc-400">模型与传输</span>
-                    <SegmentedControl
-                      id="transport"
-                      value={config.tts_transport as 'http' | 'ws'}
-                      onChange={(v) => onSaveConfig({ ...config, tts_transport: v }, true)}
-                      options={[
-                        { value: 'http', label: 'HTTP' },
-                        { value: 'ws', label: 'WS' },
-                      ]}
-                    />
+        {/* BOTTOM DOCKED COMPOSER (LLM Client Style) */}
+        <div className="shrink-0 px-4 pb-4 pt-2 sm:px-8">
+          <div className="relative mx-auto max-w-2xl">
+            {/* Upward Floating Inline Slash Palette */}
+            <AnimatePresence>
+              {activeSlash && slashOptions.length > 0 && (
+                <motion.div
+                  initial={{ opacity: 0, y: 6, scale: 0.98 }}
+                  animate={{ opacity: 1, y: 0, scale: 1 }}
+                  exit={{ opacity: 0, y: 6, scale: 0.98 }}
+                  transition={SPRING_SNAPPY}
+                  className="absolute bottom-full left-0 right-0 z-30 mb-2 rounded-2xl border border-white/15 bg-[#141419]/98 p-2 shadow-2xl backdrop-blur-xl"
+                >
+                  <div className="mb-1 flex items-center justify-between px-2 py-0.5 text-[10px] text-zinc-500">
+                    <span>Tab / Shift+Tab 切换 · Enter 插入胶囊 · Esc 关闭</span>
+                    <span className="font-mono">/{activeSlash.query}</span>
                   </div>
-                  <select
-                    value={config.tts_model}
-                    onChange={(e) => onSaveConfig({ ...config, tts_model: e.target.value }, true)}
-                    className="w-full rounded-lg border border-white/[0.08] bg-[#111114] px-2.5 py-1.5 text-xs text-zinc-200 outline-none"
-                  >
-                    {TTS_MODELS.map((m) => (
-                      <option key={m.id} value={m.id}>
-                        {m.label}
-                      </option>
-                    ))}
-                  </select>
-                </div>
-
-                <SliderRow
-                  label="语速"
-                  value={config.speed}
-                  min={0.5}
-                  max={2.0}
-                  step={0.05}
-                  format={(v) => `${v.toFixed(2)}x`}
-                  onChange={(v) => onSaveConfig({ ...config, speed: v }, true)}
-                />
-
-                <SliderRow
-                  label="表现力"
-                  value={config.temperature}
-                  min={0.1}
-                  max={1.0}
-                  step={0.05}
-                  format={(v) => v.toFixed(2)}
-                  onChange={(v) => onSaveConfig({ ...config, temperature: v }, true)}
-                />
-
-                <div className="space-y-2">
-                  <SliderRow
-                    label="虚拟麦增益"
-                    value={config.mic_gain}
-                    min={0.1}
-                    max={2.0}
-                    step={0.05}
-                    format={(v) => `${Math.round(v * 100)}%`}
-                    onChange={(v) => onSaveConfig({ ...config, mic_gain: v }, true)}
-                  />
-                  <div className="flex items-center justify-between text-xs">
-                    <span className="flex items-center gap-1 text-zinc-400">
-                      <Headphones className="h-3 w-3" /> 耳机监听
-                    </span>
-                    <SpringSwitch
-                      checked={config.monitor_enabled}
-                      onChange={(v) => onSaveConfig({ ...config, monitor_enabled: v }, true)}
-                    />
-                  </div>
-                </div>
-              </div>
-            </motion.div>
-          )}
-        </AnimatePresence>
-
-        {/* Rich Inline Chip Composer */}
-        <div className="relative p-5">
-          <div className="relative min-h-[112px]">
-            {!hasContent && (
-              <div className="pointer-events-none absolute inset-0 text-[16px] leading-relaxed text-zinc-600 select-none">
-                直接打字说话 · 敲 <span className="font-mono text-zinc-400">/</span> 插入语气或中文注音（Tab 切换 / Enter 渲染为胶囊）· Enter 发送
-              </div>
-            )}
-            <div
-              ref={editorRef}
-              contentEditable
-              suppressContentEditableWarning
-              role="textbox"
-              aria-multiline="true"
-              onCompositionStart={() => {
-                isComposingRef.current = true;
-              }}
-              onCompositionEnd={() => {
-                isComposingRef.current = false;
-                syncEditorState();
-              }}
-              onInput={syncEditorState}
-              onClick={detectSlashAtCaret}
-              onKeyUp={detectSlashAtCaret}
-              onPaste={(e) => {
-                e.preventDefault();
-                const plain = e.clipboardData.getData('text/plain');
-                document.execCommand('insertText', false, plain);
-                syncEditorState();
-              }}
-              onKeyDown={(e) => {
-                if (isComposingRef.current || e.nativeEvent.isComposing) return;
-
-                // Full keyboard control for inline `/` slash command palette
-                if (activeSlash && slashOptions.length > 0) {
-                  if (e.key === 'Tab') {
-                    e.preventDefault();
-                    if (e.shiftKey) {
-                      setSlashIdx((i) => (i - 1 + slashOptions.length) % slashOptions.length);
-                    } else {
-                      setSlashIdx((i) => (i + 1) % slashOptions.length);
-                    }
-                    return;
-                  }
-                  if (e.key === 'ArrowDown') {
-                    e.preventDefault();
-                    setSlashIdx((i) => (i + 1) % slashOptions.length);
-                    return;
-                  }
-                  if (e.key === 'ArrowUp') {
-                    e.preventDefault();
-                    setSlashIdx((i) => (i - 1 + slashOptions.length) % slashOptions.length);
-                    return;
-                  }
-                  if (e.key === 'Enter' && !e.shiftKey && !e.ctrlKey && !e.metaKey) {
-                    e.preventDefault();
-                    const opt = slashOptions[slashIdx] ?? slashOptions[0];
-                    insertChipAtRange(opt.kind, opt.chipLabel, opt.rawToken, activeSlash);
-                    return;
-                  }
-                  if (e.key === 'Escape') {
-                    e.preventDefault();
-                    setActiveSlash(null);
-                    return;
-                  }
-                }
-
-                // Clean Backspace over zero-width anchor right after a pill chip
-                if (e.key === 'Backspace') {
-                  const sel = window.getSelection();
-                  if (sel && sel.isCollapsed && sel.rangeCount > 0) {
-                    const r = sel.getRangeAt(0);
-                    if (
-                      r.startContainer.nodeType === Node.TEXT_NODE &&
-                      r.startOffset === 1 &&
-                      r.startContainer.textContent === '\u200B'
-                    ) {
-                      const prev = r.startContainer.previousSibling as HTMLElement | null;
-                      if (prev?.dataset?.token) {
-                        e.preventDefault();
-                        const zw = r.startContainer;
-                        prev.remove();
-                        zw.parentNode?.removeChild(zw);
-                        syncEditorState();
-                        return;
-                      }
-                    }
-                  }
-                }
-
-                if (e.key === 'Enter' && !e.shiftKey) {
-                  e.preventDefault();
-                  handleSend(e.ctrlKey || e.metaKey);
-                }
-              }}
-              className="min-h-[112px] w-full whitespace-pre-wrap break-words bg-transparent text-[16px] leading-relaxed text-zinc-100 outline-none"
-            />
-          </div>
-
-          {/* Keyboard-Driven Inline Slash Palette */}
-          <AnimatePresence>
-            {activeSlash && slashOptions.length > 0 && (
-              <motion.div
-                initial={{ opacity: 0, y: -4, scale: 0.98 }}
-                animate={{ opacity: 1, y: 0, scale: 1 }}
-                exit={{ opacity: 0, y: -4, scale: 0.98 }}
-                transition={SPRING_SNAPPY}
-                className="mt-2 rounded-xl border border-white/15 bg-[#141419]/98 p-1.5 shadow-2xl backdrop-blur-xl"
-              >
-                <div className="mb-1 flex items-center justify-between px-2 py-0.5 text-[10px] text-zinc-500">
-                  <span>键盘快捷插入（Tab / Shift+Tab 切换 · Enter 插入为胶囊 · Esc 关闭）</span>
-                  <span className="font-mono">/{activeSlash.query}</span>
-                </div>
-                <div className="grid grid-cols-1 gap-0.5 sm:grid-cols-2">
-                  {slashOptions.map((opt, idx) => {
-                    const active = idx === slashIdx;
-                    return (
-                      <button
-                        key={opt.id}
-                        type="button"
-                        onMouseEnter={() => setSlashIdx(idx)}
-                        onMouseDown={(e) => {
-                          e.preventDefault();
-                          insertChipAtRange(opt.kind, opt.chipLabel, opt.rawToken, activeSlash);
-                        }}
-                        className={cn(
-                          'flex items-center justify-between gap-2 rounded-lg px-2.5 py-1.5 text-left text-xs transition-colors',
-                          active ? 'bg-white/[0.1] text-white' : 'text-zinc-300 hover:bg-white/[0.05]'
-                        )}
-                      >
-                        <div className="flex items-center gap-2 min-w-0">
-                          <span
-                            className={cn(
-                              'rounded px-1.5 py-0.5 font-mono text-[10px]',
-                              opt.kind === 'phoneme'
-                                ? 'bg-amber-400/15 text-amber-300'
-                                : 'bg-emerald-400/15 text-emerald-300'
-                            )}
-                          >
-                            {opt.kind === 'phoneme' ? '注音' : '语气'}
+                  <div className="grid grid-cols-1 gap-0.5 sm:grid-cols-2">
+                    {slashOptions.map((opt, idx) => {
+                      const active = idx === slashIdx;
+                      return (
+                        <button
+                          key={opt.id}
+                          type="button"
+                          onMouseEnter={() => setSlashIdx(idx)}
+                          onMouseDown={(e) => {
+                            e.preventDefault();
+                            insertChipAtRange(opt.kind, opt.chipLabel, opt.rawToken, activeSlash);
+                          }}
+                          className={cn(
+                            'flex items-center justify-between gap-2 rounded-lg px-2.5 py-1.5 text-left text-xs transition-colors',
+                            active ? 'bg-white/[0.1] text-white' : 'text-zinc-300 hover:bg-white/[0.05]'
+                          )}
+                        >
+                          <div className="flex min-w-0 items-center gap-2">
+                            <span
+                              className={cn(
+                                'rounded px-1.5 py-0.5 font-mono text-[10px]',
+                                opt.kind === 'phoneme'
+                                  ? 'bg-amber-400/15 text-amber-300'
+                                  : 'bg-emerald-400/15 text-emerald-300'
+                              )}
+                            >
+                              {opt.kind === 'phoneme' ? '注音' : '语气'}
+                            </span>
+                            <span className="truncate font-medium">{opt.label}</span>
+                          </div>
+                          <span className="flex shrink-0 items-center gap-1 font-mono text-[10px] text-zinc-500">
+                            {opt.hint}
+                            {active && <CornerDownLeft className="h-2.5 w-2.5 text-zinc-300" />}
                           </span>
-                          <span className="truncate font-medium">{opt.label}</span>
-                        </div>
-                        <span className="flex shrink-0 items-center gap-1 font-mono text-[10px] text-zinc-500">
-                          {opt.hint}
-                          {active && <CornerDownLeft className="h-2.5 w-2.5 text-zinc-300" />}
-                        </span>
-                      </button>
-                    );
-                  })}
-                </div>
-              </motion.div>
-            )}
-          </AnimatePresence>
-
-          {/* Compact Tag Pills + Chinese Phoneme Trigger */}
-          <div className="mt-3 flex flex-wrap items-center gap-1.5">
-            <motion.button
-              whileTap={{ scale: 0.95 }}
-              type="button"
-              title="快捷键 Alt+P 或 Ctrl+;"
-              onClick={() => {
-                const next = !phonemeOpen;
-                setPhonemeOpen(next);
-                if (next) {
-                  requestAnimationFrame(() => pinyinInputRef.current?.focus());
-                }
-              }}
-              className={cn(
-                'inline-flex items-center gap-1 rounded-md border px-2 py-0.5 text-[11px] font-medium transition-colors',
-                phonemeOpen
-                  ? 'border-amber-400/50 bg-amber-400/15 text-amber-200'
-                  : 'border-amber-400/25 bg-amber-400/[0.06] text-amber-300/90 hover:border-amber-400/45 hover:bg-amber-400/15'
+                        </button>
+                      );
+                    })}
+                  </div>
+                </motion.div>
               )}
-            >
-              <Languages className="h-3 w-3" />
-              中文注音
-              <span className="font-mono text-[9px] opacity-65">Alt+P</span>
-            </motion.button>
+            </AnimatePresence>
 
-            <span className="mx-0.5 h-3 w-px bg-white/10" />
-
-            {EMOTION_TAGS.map((item) => (
-              <motion.button
-                key={item.tag}
-                whileTap={{ scale: 0.94 }}
-                type="button"
-                onMouseDown={(e) => {
-                  e.preventDefault();
-                  insertChipAtRange('emotion', item.label, `${item.tag} `);
-                }}
-                className="rounded-md border border-white/[0.07] bg-white/[0.03] px-2 py-0.5 text-[11px] text-zinc-400 transition-colors hover:border-white/15 hover:bg-white/[0.08] hover:text-zinc-100"
-              >
-                {item.label}
-              </motion.button>
-            ))}
-          </div>
-
-          {/* Animated Chinese Phoneme Builder Drawer */}
-          <AnimatePresence>
-            {phonemeOpen && (
-              <motion.div
-                initial={{ opacity: 0, height: 0, y: -4 }}
-                animate={{ opacity: 1, height: 'auto', y: 0 }}
-                exit={{ opacity: 0, height: 0, y: -4 }}
-                transition={SPRING_SNAPPY}
-                className="overflow-hidden"
-              >
-                <div className="mt-2.5 rounded-xl border border-amber-400/20 bg-zinc-950/90 p-3 space-y-2.5">
+            {/* Upward Floating Chinese Phoneme Drawer */}
+            <AnimatePresence>
+              {phonemeOpen && (
+                <motion.div
+                  initial={{ opacity: 0, y: 6 }}
+                  animate={{ opacity: 1, y: 0 }}
+                  exit={{ opacity: 0, y: 6 }}
+                  transition={SPRING_SNAPPY}
+                  className="absolute bottom-full left-0 right-0 z-20 mb-2 rounded-2xl border border-amber-400/25 bg-[#121216]/98 p-3 shadow-2xl backdrop-blur-xl space-y-2.5"
+                >
                   <div className="flex flex-wrap items-center gap-2">
                     <input
                       ref={pinyinInputRef}
@@ -878,32 +960,27 @@ export function SpeakView({
                         }
                       }}
                       placeholder="输入拼音，如 hang 或 hang2（回车插入胶囊并回到输入框）"
-                      className="min-w-[170px] flex-1 rounded-lg border border-white/[0.09] bg-[#111114] px-2.5 py-1.5 font-mono text-xs text-zinc-100 placeholder-zinc-600 outline-none focus:border-amber-400/50"
+                      className="min-w-[160px] flex-1 rounded-lg border border-white/[0.09] bg-zinc-950 px-2.5 py-1.5 font-mono text-xs text-zinc-100 placeholder-zinc-600 outline-none focus:border-amber-400/50"
                     />
-
-                    <div className="inline-flex items-center gap-0.5 rounded-lg border border-white/[0.07] bg-[#111114] p-0.5">
-                      {TONES.map((t) => {
-                        const active = selectedTone === t.num;
-                        return (
-                          <button
-                            key={t.num}
-                            type="button"
-                            title={t.label}
-                            onClick={() => setSelectedTone(t.num)}
-                            className={cn(
-                              'rounded-md px-2 py-1 font-mono text-[11px] transition-colors',
-                              active
-                                ? 'bg-amber-400/20 font-semibold text-amber-200'
-                                : 'text-zinc-500 hover:text-zinc-200'
-                            )}
-                          >
-                            {t.num}
-                            <span className="ml-0.5 text-[10px] opacity-75">{t.mark}</span>
-                          </button>
-                        );
-                      })}
+                    <div className="inline-flex items-center gap-0.5 rounded-lg border border-white/[0.07] bg-zinc-950 p-0.5">
+                      {TONES.map((t) => (
+                        <button
+                          key={t.num}
+                          type="button"
+                          title={t.label}
+                          onClick={() => setSelectedTone(t.num)}
+                          className={cn(
+                            'rounded-md px-2 py-1 font-mono text-[11px] transition-colors',
+                            selectedTone === t.num
+                              ? 'bg-amber-400/20 font-semibold text-amber-200'
+                              : 'text-zinc-500 hover:text-zinc-200'
+                          )}
+                        >
+                          {t.num}
+                          <span className="ml-0.5 text-[10px] opacity-75">{t.mark}</span>
+                        </button>
+                      ))}
                     </div>
-
                     <motion.button
                       whileTap={{ scale: 0.95 }}
                       type="button"
@@ -916,7 +993,7 @@ export function SpeakView({
                     </motion.button>
                   </div>
 
-                  <div className="flex flex-wrap items-center gap-1.5 pt-0.5">
+                  <div className="flex flex-wrap items-center gap-1.5">
                     <span className="text-[10px] text-zinc-500">常用多音字</span>
                     {COMMON_POLYPHONES.map((item) => (
                       <div
@@ -938,199 +1015,345 @@ export function SpeakView({
                       </div>
                     ))}
                   </div>
-                </div>
-              </motion.div>
-            )}
-          </AnimatePresence>
+                </motion.div>
+              )}
+            </AnimatePresence>
 
-          {/* Action Footer */}
-          <div className="mt-4 flex flex-wrap items-center justify-between gap-2 border-t border-white/[0.06] pt-3.5">
-            <div className="flex items-center gap-2">
-              <div className="relative">
-                {telemetry.ptt && (
-                  <motion.span
-                    initial={{ scale: 0.9, opacity: 0.7 }}
-                    animate={{ scale: 1.5, opacity: 0 }}
-                    transition={{ duration: 1.1, repeat: Infinity }}
-                    className="pointer-events-none absolute inset-0 rounded-xl border border-amber-400/70"
-                  />
+            {/* Composer Dock Card */}
+            <div className="rounded-2xl border border-white/[0.1] bg-[#111114]/95 p-3.5 shadow-2xl shadow-black/60 backdrop-blur-xl">
+              <div className="relative min-h-[54px] max-h-40 overflow-y-auto px-1">
+                {!hasContent && (
+                  <div className="pointer-events-none absolute inset-0 px-1 text-[15px] leading-relaxed text-zinc-600 select-none">
+                    直接打字说话 · 敲 <span className="font-mono text-zinc-400">/</span> 插入语气或注音 · Enter 发送
+                  </div>
                 )}
-                <motion.button
-                  whileTap={{ scale: 0.96 }}
-                  type="button"
-                  onMouseDown={startPtt}
-                  onMouseUp={stopPtt}
-                  onMouseLeave={() => telemetry.ptt && stopPtt()}
-                  onTouchStart={(e) => {
-                    e.preventDefault();
-                    startPtt();
+                <div
+                  ref={editorRef}
+                  contentEditable
+                  suppressContentEditableWarning
+                  role="textbox"
+                  aria-multiline="true"
+                  onCompositionStart={() => {
+                    isComposingRef.current = true;
                   }}
-                  onTouchEnd={stopPtt}
-                  className={cn(
-                    'relative inline-flex items-center gap-1.5 rounded-xl border px-3.5 py-2 text-xs font-medium transition-colors select-none',
-                    telemetry.ptt
-                      ? 'border-amber-400/60 bg-amber-400/15 text-amber-200'
-                      : 'border-white/[0.09] bg-white/[0.03] text-zinc-300 hover:bg-white/[0.07]'
-                  )}
-                >
-                  <Mic className="h-3.5 w-3.5" />
-                  {telemetry.ptt ? '松开结束识别' : '按住说话 (PTT)'}
-                </motion.button>
+                  onCompositionEnd={() => {
+                    isComposingRef.current = false;
+                    syncEditorState();
+                  }}
+                  onInput={syncEditorState}
+                  onClick={detectSlashAtCaret}
+                  onKeyUp={detectSlashAtCaret}
+                  onPaste={(e) => {
+                    e.preventDefault();
+                    const plain = e.clipboardData.getData('text/plain');
+                    document.execCommand('insertText', false, plain);
+                    syncEditorState();
+                  }}
+                  onKeyDown={(e) => {
+                    if (isComposingRef.current || e.nativeEvent.isComposing) return;
+
+                    if (activeSlash && slashOptions.length > 0) {
+                      if (e.key === 'Tab') {
+                        e.preventDefault();
+                        setSlashIdx((i) =>
+                          e.shiftKey
+                            ? (i - 1 + slashOptions.length) % slashOptions.length
+                            : (i + 1) % slashOptions.length
+                        );
+                        return;
+                      }
+                      if (e.key === 'ArrowDown') {
+                        e.preventDefault();
+                        setSlashIdx((i) => (i + 1) % slashOptions.length);
+                        return;
+                      }
+                      if (e.key === 'ArrowUp') {
+                        e.preventDefault();
+                        setSlashIdx((i) => (i - 1 + slashOptions.length) % slashOptions.length);
+                        return;
+                      }
+                      if (e.key === 'Enter' && !e.shiftKey && !e.ctrlKey && !e.metaKey) {
+                        e.preventDefault();
+                        const opt = slashOptions[slashIdx] ?? slashOptions[0];
+                        insertChipAtRange(opt.kind, opt.chipLabel, opt.rawToken, activeSlash);
+                        return;
+                      }
+                      if (e.key === 'Escape') {
+                        e.preventDefault();
+                        setActiveSlash(null);
+                        return;
+                      }
+                    }
+
+                    // Clean 1-keystroke Backspace for inline chips
+                    if (e.key === 'Backspace') {
+                      const sel = window.getSelection();
+                      if (sel && sel.isCollapsed && sel.rangeCount > 0) {
+                        const r = sel.getRangeAt(0);
+                        if (
+                          r.startContainer.nodeType === Node.TEXT_NODE &&
+                          r.startOffset === 1 &&
+                          r.startContainer.textContent === '\u200B'
+                        ) {
+                          const prev = r.startContainer.previousSibling as HTMLElement | null;
+                          if (prev?.dataset?.token) {
+                            e.preventDefault();
+                            const zw = r.startContainer;
+                            prev.remove();
+                            zw.parentNode?.removeChild(zw);
+                            syncEditorState();
+                            return;
+                          }
+                        }
+                      }
+                    }
+
+                    if (e.key === 'Enter' && !e.shiftKey) {
+                      e.preventDefault();
+                      handleSend(e.ctrlKey || e.metaKey);
+                    }
+                  }}
+                  className="min-h-[54px] w-full whitespace-pre-wrap break-words bg-transparent text-[15px] leading-relaxed text-zinc-100 outline-none"
+                />
               </div>
 
+              {/* Compact Bottom Action Bar */}
+              <div className="mt-2.5 flex flex-wrap items-center justify-between gap-2 border-t border-white/[0.06] pt-2.5">
+                <div className="flex flex-wrap items-center gap-1.5">
+                  {/* PTT */}
+                  <div className="relative">
+                    {telemetry.ptt && (
+                      <motion.span
+                        initial={{ scale: 0.9, opacity: 0.7 }}
+                        animate={{ scale: 1.45, opacity: 0 }}
+                        transition={{ duration: 1.1, repeat: Infinity }}
+                        className="pointer-events-none absolute inset-0 rounded-lg border border-amber-400/70"
+                      />
+                    )}
+                    <motion.button
+                      whileTap={{ scale: 0.95 }}
+                      type="button"
+                      onMouseDown={startPtt}
+                      onMouseUp={stopPtt}
+                      onMouseLeave={() => telemetry.ptt && stopPtt()}
+                      onTouchStart={(e) => {
+                        e.preventDefault();
+                        startPtt();
+                      }}
+                      onTouchEnd={stopPtt}
+                      className={cn(
+                        'relative inline-flex items-center gap-1 rounded-lg border px-2.5 py-1.5 text-[11px] font-medium transition-colors select-none',
+                        telemetry.ptt
+                          ? 'border-amber-400/60 bg-amber-400/15 text-amber-200'
+                          : 'border-white/[0.08] bg-white/[0.03] text-zinc-300 hover:bg-white/[0.08]'
+                      )}
+                    >
+                      <Mic className="h-3.5 w-3.5" />
+                      {telemetry.ptt ? '松开识别' : 'PTT'}
+                    </motion.button>
+                  </div>
+
+                  {/* VAD */}
+                  <button
+                    type="button"
+                    onClick={() => toggleVad(!telemetry.vad)}
+                    className={cn(
+                      'inline-flex items-center gap-1 rounded-lg border px-2.5 py-1.5 text-[11px] font-medium transition-colors',
+                      telemetry.vad
+                        ? 'border-emerald-500/40 bg-emerald-500/10 text-emerald-300'
+                        : 'border-white/[0.08] bg-white/[0.02] text-zinc-400 hover:text-zinc-200'
+                    )}
+                  >
+                    <Radio className="h-3.5 w-3.5" />
+                    VAD
+                  </button>
+
+                  {/* Chinese Phoneme Drawer Toggle */}
+                  <button
+                    type="button"
+                    title="快捷键 Alt+P 或 Ctrl+;"
+                    onClick={() => {
+                      const next = !phonemeOpen;
+                      setPhonemeOpen(next);
+                      if (next) requestAnimationFrame(() => pinyinInputRef.current?.focus());
+                    }}
+                    className={cn(
+                      'inline-flex items-center gap-1 rounded-lg border px-2.5 py-1.5 text-[11px] font-medium transition-colors',
+                      phonemeOpen
+                        ? 'border-amber-400/50 bg-amber-400/15 text-amber-200'
+                        : 'border-amber-400/20 bg-amber-400/[0.05] text-amber-300/90 hover:bg-amber-400/15'
+                    )}
+                  >
+                    <Languages className="h-3.5 w-3.5" />
+                    注音
+                  </button>
+                </div>
+
+                <div className="flex items-center gap-1.5">
+                  <motion.button
+                    whileTap={{ scale: 0.94 }}
+                    type="button"
+                    onClick={() => api.interrupt()}
+                    className="inline-flex items-center gap-1 rounded-lg border border-white/[0.08] bg-white/[0.03] px-2.5 py-1.5 text-[11px] text-zinc-400 transition-colors hover:border-red-500/30 hover:bg-red-500/10 hover:text-red-300"
+                  >
+                    <Square className="h-2.5 w-2.5 fill-current" />
+                    打断
+                  </motion.button>
+                  <motion.button
+                    whileTap={{ scale: 0.95 }}
+                    type="button"
+                    disabled={sending || !hasContent}
+                    onClick={() => handleSend(false)}
+                    className="inline-flex items-center gap-1.5 rounded-lg bg-zinc-100 px-3.5 py-1.5 text-xs font-semibold text-zinc-950 transition-all hover:bg-white disabled:cursor-not-allowed disabled:opacity-35"
+                  >
+                    <Send className="h-3.5 w-3.5" />
+                    发送
+                  </motion.button>
+                </div>
+              </div>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      {/* RIGHT INSPECTOR SIDEBAR: Live Studio Telemetry & Real-time Voice Rack */}
+      <aside className="hidden w-64 shrink-0 flex-col border-l border-white/[0.06] bg-[#0b0b0e]/75 backdrop-blur-md xl:flex">
+        <div className="flex-1 space-y-5 overflow-y-auto p-4">
+          {/* Live Meters */}
+          <div className="space-y-3">
+            <div className="flex items-center justify-between px-1">
+              <span className="flex items-center gap-1.5 text-[11px] font-medium text-zinc-400">
+                <Activity className="h-3.5 w-3.5 text-zinc-500" />
+                实时电平
+              </span>
               <button
                 type="button"
-                onClick={() => toggleVad(!telemetry.vad)}
-                className={cn(
-                  'inline-flex items-center gap-1.5 rounded-xl border px-3 py-2 text-xs font-medium transition-colors',
-                  telemetry.vad
-                    ? 'border-emerald-500/40 bg-emerald-500/10 text-emerald-300'
-                    : 'border-white/[0.08] bg-white/[0.02] text-zinc-400 hover:bg-white/[0.06] hover:text-zinc-200'
-                )}
+                onClick={() => api.testMic().then(() => toast.success('已发送 440Hz 虚拟麦测试音'))}
+                className="rounded-md border border-white/[0.08] bg-white/[0.03] px-2 py-0.5 text-[10px] text-zinc-300 hover:bg-white/[0.08]"
               >
-                <Radio className="h-3.5 w-3.5" />
-                VAD {telemetry.vad ? '监听中' : '关闭'}
+                测试音
               </button>
             </div>
 
-            <div className="flex items-center gap-2">
-              <motion.button
-                whileTap={{ scale: 0.95 }}
-                type="button"
-                onClick={() => api.interrupt()}
-                className="inline-flex items-center gap-1.5 rounded-xl border border-white/[0.08] bg-white/[0.03] px-3 py-2 text-xs text-zinc-400 transition-colors hover:border-red-500/30 hover:bg-red-500/10 hover:text-red-300"
-              >
-                <Square className="h-3 w-3 fill-current" />
-                打断
-              </motion.button>
-              <motion.button
-                whileTap={{ scale: 0.96 }}
-                type="button"
-                disabled={sending || !hasContent}
-                onClick={() => handleSend(false)}
-                className="inline-flex items-center gap-1.5 rounded-xl bg-zinc-100 px-4 py-2 text-xs font-semibold text-zinc-950 transition-all hover:bg-white disabled:cursor-not-allowed disabled:opacity-40"
-              >
-                <Send className="h-3.5 w-3.5" />
-                发送到虚拟麦
-              </motion.button>
+            <div className="space-y-2 rounded-xl border border-white/[0.06] bg-zinc-950/60 p-3">
+              <div className="space-y-1">
+                <div className="flex justify-between font-mono text-[10px] text-zinc-500">
+                  <span>OUT 虚拟麦</span>
+                  <span>{Math.round(telemetry.out * 100)}%</span>
+                </div>
+                <div className="h-1.5 w-full overflow-hidden rounded-full bg-zinc-900">
+                  <div
+                    className="h-full rounded-full bg-emerald-400 transition-all duration-75"
+                    style={{ width: `${Math.min(100, Math.round(telemetry.out * 140))}%` }}
+                  />
+                </div>
+              </div>
+
+              <div className="space-y-1">
+                <div className="flex justify-between font-mono text-[10px] text-zinc-500">
+                  <span>IN 物理麦</span>
+                  <span>{Math.round(telemetry.in * 100)}%</span>
+                </div>
+                <div className="h-1.5 w-full overflow-hidden rounded-full bg-zinc-900">
+                  <div
+                    className="h-full rounded-full bg-amber-400 transition-all duration-75"
+                    style={{ width: `${Math.min(100, Math.round(telemetry.in * 140))}%` }}
+                  />
+                </div>
+              </div>
             </div>
           </div>
-        </div>
-      </motion.div>
 
-      {/* Secondary Row Below Composer: Quick Phrases & Presets + History */}
-      <div className="grid grid-cols-1 gap-5 lg:grid-cols-12">
-        {/* Left: Speech History */}
-        <div className="rounded-2xl border border-white/[0.07] bg-[#111114]/80 p-4 lg:col-span-7">
-          <div className="mb-3 flex items-center justify-between">
-            <span className="flex items-center gap-1.5 text-xs font-medium text-zinc-400">
-              <Clock className="h-3.5 w-3.5 text-zinc-500" />
-              播报记录（点击重播）
-            </span>
-            <span className="font-mono text-[11px] text-zinc-600">{history.length} 条</span>
-          </div>
-          {history.length === 0 ? (
-            <div className="py-8 text-center text-xs text-zinc-600">
-              还没有播报记录，直接打字试试吧。
-            </div>
-          ) : (
-            <div className="max-h-64 space-y-2 overflow-y-auto pr-1">
-              <AnimatePresence initial={false}>
-                {[...history].reverse().map((item, idx) => (
-                  <motion.div
-                    key={`${item.timestamp}-${idx}`}
-                    initial={{ opacity: 0, y: -6 }}
-                    animate={{ opacity: 1, y: 0 }}
-                    exit={{ opacity: 0 }}
-                    transition={SPRING_SNAPPY}
-                    onClick={() => handleSend(false, item.text)}
-                    className="group flex cursor-pointer items-start justify-between gap-3 rounded-xl border border-white/[0.05] bg-zinc-950/60 px-3.5 py-2.5 transition-colors hover:border-white/15 hover:bg-zinc-900/70"
-                  >
-                    <div className="min-w-0 flex-1">
-                      <p className="text-sm text-zinc-200">
-                        <RichSpeechText text={item.text} />
-                      </p>
-                      <div className="mt-1 flex flex-wrap items-center gap-2 font-mono text-[10px] text-zinc-500">
-                        <span>{item.timestamp}</span>
-                        <span>·</span>
-                        <span>{item.voice_name}</span>
-                        <span>·</span>
-                        <span>{item.elapsed_ms}ms</span>
-                      </div>
-                    </div>
-                    <span className="mt-0.5 text-[10px] text-zinc-600 opacity-0 transition-opacity group-hover:opacity-100">
-                      重播 ↵
-                    </span>
-                  </motion.div>
-                ))}
-              </AnimatePresence>
-            </div>
-          )}
-        </div>
-
-        {/* Right: Quick Phrases + Presets */}
-        <div className="space-y-4 lg:col-span-5">
-          <div className="rounded-2xl border border-white/[0.07] bg-[#111114]/80 p-4">
-            <div className="mb-2.5 flex items-center justify-between">
-              <span className="flex items-center gap-1.5 text-xs font-medium text-zinc-400">
-                <Zap className="h-3.5 w-3.5 text-zinc-500" />
-                快捷短语
+          {/* Real-time Voice Rack */}
+          <div className="space-y-3.5 border-t border-white/[0.06] pt-4">
+            <div className="flex items-center justify-between px-1">
+              <span className="flex items-center gap-1.5 text-[11px] font-medium text-zinc-400">
+                <Sliders className="h-3.5 w-3.5 text-zinc-500" />
+                实时调音台
               </span>
+              <SegmentedControl
+                id="transport"
+                value={config.tts_transport as 'http' | 'ws'}
+                onChange={(v) => onSaveConfig({ ...config, tts_transport: v }, true)}
+                options={[
+                  { value: 'http', label: 'HTTP' },
+                  { value: 'ws', label: 'WS' },
+                ]}
+              />
             </div>
-            <div className="flex flex-wrap gap-1.5">
-              {config.quick_phrases.map((phrase, idx) => (
-                <motion.button
-                  key={`${phrase}-${idx}`}
-                  whileTap={{ scale: 0.97 }}
-                  type="button"
-                  onClick={() => handleSend(true, phrase)}
-                  className="rounded-xl border border-white/[0.07] bg-white/[0.03] px-2.5 py-1.5 text-left text-xs text-zinc-300 transition-colors hover:border-white/20 hover:bg-white/[0.08] hover:text-white"
-                >
-                  <RichSpeechText text={phrase} />
-                </motion.button>
-              ))}
-            </div>
-          </div>
 
-          <div className="rounded-2xl border border-white/[0.07] bg-[#111114]/80 p-4">
-            <div className="mb-2.5 flex items-center justify-between">
-              <span className="flex items-center gap-1.5 text-xs font-medium text-zinc-400">
-                <Sparkles className="h-3.5 w-3.5 text-zinc-500" />
-                音色预设
-              </span>
-              <span className="font-mono text-[10px] text-zinc-600">{config.presets.length}</span>
-            </div>
             <div className="space-y-1.5">
-              {config.presets.map((p, i) => {
-                const active =
-                  p.reference_id === config.reference_id && p.name === config.reference_name;
-                return (
-                  <motion.button
-                    key={`${p.name}-${i}`}
-                    whileTap={{ scale: 0.98 }}
-                    type="button"
-                    onClick={() => applyPreset(p)}
-                    className={cn(
-                      'flex w-full items-center justify-between rounded-xl border px-3 py-2 text-left transition-colors',
-                      active
-                        ? 'border-zinc-200/40 bg-zinc-100/[0.08] text-white'
-                        : 'border-white/[0.06] bg-zinc-950/60 text-zinc-300 hover:border-white/15 hover:bg-zinc-900/70'
-                    )}
-                  >
-                    <div className="min-w-0">
-                      <div className="truncate text-xs font-medium">{p.name}</div>
-                      <div className="truncate font-mono text-[10px] text-zinc-500">
-                        {p.model} · {Number(p.speed).toFixed(2)}x · {p.latency}
-                      </div>
-                    </div>
-                    {active && <Volume2 className="h-3.5 w-3.5 shrink-0 text-emerald-400" />}
-                  </motion.button>
-                );
-              })}
+              <label className="text-[11px] text-zinc-500">TTS 模型</label>
+              <select
+                value={config.tts_model}
+                onChange={(e) => onSaveConfig({ ...config, tts_model: e.target.value }, true)}
+                className="w-full rounded-xl border border-white/[0.08] bg-zinc-950 px-2.5 py-2 text-xs text-zinc-200 outline-none focus:border-white/25"
+              >
+                {TTS_MODELS.map((m) => (
+                  <option key={m.id} value={m.id}>
+                    {m.label}
+                  </option>
+                ))}
+              </select>
+            </div>
+
+            <SliderRow
+              label="语速"
+              value={config.speed}
+              min={0.5}
+              max={2.0}
+              step={0.05}
+              format={(v) => `${v.toFixed(2)}x`}
+              onChange={(v) => onSaveConfig({ ...config, speed: v }, true)}
+            />
+
+            <SliderRow
+              label="表现力"
+              value={config.temperature}
+              min={0.1}
+              max={1.0}
+              step={0.05}
+              format={(v) => v.toFixed(2)}
+              onChange={(v) => onSaveConfig({ ...config, temperature: v }, true)}
+            />
+
+            <SliderRow
+              label="虚拟麦增益"
+              value={config.mic_gain}
+              min={0.1}
+              max={2.0}
+              step={0.05}
+              format={(v) => `${Math.round(v * 100)}%`}
+              onChange={(v) => onSaveConfig({ ...config, mic_gain: v }, true)}
+            />
+
+            <div className="space-y-2.5 border-t border-white/[0.06] pt-3">
+              <div className="flex items-center justify-between">
+                <span className="flex items-center gap-1.5 text-xs text-zinc-300">
+                  <Headphones className="h-3.5 w-3.5 text-zinc-500" />
+                  本地耳机监听
+                </span>
+                <SpringSwitch
+                  checked={config.monitor_enabled}
+                  onChange={(v) => onSaveConfig({ ...config, monitor_enabled: v }, true)}
+                />
+              </div>
+
+              {config.monitor_enabled && (
+                <SliderRow
+                  label="监听音量"
+                  value={config.monitor_gain}
+                  min={0.05}
+                  max={1.5}
+                  step={0.05}
+                  format={(v) => `${Math.round(v * 100)}%`}
+                  onChange={(v) => onSaveConfig({ ...config, monitor_gain: v }, true)}
+                />
+              )}
             </div>
           </div>
         </div>
-      </div>
+      </aside>
     </div>
   );
 }

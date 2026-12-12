@@ -285,15 +285,14 @@ export function VoicesView({ config, previewingId, onSaveConfig }: VoicesViewPro
         </div>
       ) : (
         <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-3">
-          <AnimatePresence mode="popLayout">
+          
             {models.map((m, idx) => {
               const isSelected = config.reference_id === m.id;
               const isPlaying = previewingId === m.id;
               return (
                 <motion.div
                   key={m.id}
-                  layout
-                  initial={{ opacity: 0, y: 10 }}
+                  initial={{ opacity: 0, y: 8 }}
                   animate={{ opacity: 1, y: 0 }}
                   exit={{ opacity: 0, scale: 0.96 }}
                   transition={{ ...SPRING_GENTLE, delay: Math.min(idx * 0.02, 0.2) }}
@@ -384,7 +383,6 @@ export function VoicesView({ config, previewingId, onSaveConfig }: VoicesViewPro
                 </motion.div>
               );
             })}
-          </AnimatePresence>
         </div>
       )}
 

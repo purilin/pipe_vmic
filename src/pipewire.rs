@@ -394,10 +394,16 @@ pub fn decode_audio_to_pcm_s16(
         .spawn()
         .map_err(|e| anyhow!("无法调用 ffmpeg 解码试听音频: {e}"))?;
 
-    if let Some(mut stdin) = child.stdin.take() {
-        let _ = stdin.write_all(audio_bytes);
-    }
+    let owned = audio_bytes.to_vec();
+    let writer = child.stdin.take().map(|mut stdin| {
+        std::thread::spawn(move || {
+            let _ = stdin.write_all(&owned);
+        })
+    });
     let output = child.wait_with_output()?;
+    if let Some(handle) = writer {
+        let _ = handle.join();
+    }
     if !output.status.success() {
         return Err(anyhow!(
             "ffmpeg 解码失败: {}",

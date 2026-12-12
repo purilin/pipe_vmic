@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from 'react';
-import { motion, AnimatePresence } from 'framer-motion';
+import { motion } from 'framer-motion';
 import {
   MessageSquare,
   Library,
@@ -151,7 +151,7 @@ export default function App() {
   };
 
   return (
-    <div className="studio-grid-bg min-h-screen text-zinc-100">
+    <div className="studio-grid-bg flex min-h-screen flex-col text-zinc-100">
       <Toaster
         position="bottom-right"
         theme="dark"
@@ -161,8 +161,8 @@ export default function App() {
       />
 
       {/* Minimalist Top Bar */}
-      <header className="sticky top-0 z-40 border-b border-white/[0.06] bg-[#09090b]/80 backdrop-blur-xl">
-        <div className="mx-auto flex h-14 max-w-5xl items-center justify-between gap-3 px-4">
+      <header className="sticky top-0 z-40 h-14 shrink-0 border-b border-white/[0.06] bg-[#09090b]/85 backdrop-blur-xl">
+        <div className="mx-auto flex h-full max-w-[1440px] items-center justify-between gap-3 px-4">
           {/* Brand */}
           <div className="flex items-center gap-2.5">
             <div className="flex h-7 w-7 items-center justify-center rounded-lg border border-white/15 bg-zinc-900">
@@ -261,47 +261,52 @@ export default function App() {
         </div>
       </header>
 
-      {/* Main Content with AnimatePresence page transition */}
-      <main className="mx-auto max-w-5xl px-4 py-6">
-        {!config ? (
-          <div className="py-24 text-center text-xs text-zinc-500">正在加载 pipe-vmic 配置...</div>
-        ) : (
-          <AnimatePresence mode="wait">
-            <motion.div
-              key={tab}
-              initial={{ opacity: 0, y: 8, filter: 'blur(4px)' }}
-              animate={{ opacity: 1, y: 0, filter: 'blur(0px)' }}
-              exit={{ opacity: 0, y: -6, filter: 'blur(3px)' }}
-              transition={{ duration: 0.2, ease: [0.22, 1, 0.36, 1] }}
-            >
-              {tab === 'speak' && (
-                <SpeakView
-                  config={config}
-                  telemetry={telemetry}
-                  history={history}
-                  statusText={statusText}
-                  onSaveConfig={handleSaveConfig}
-                />
-              )}
-              {tab === 'voices' && (
-                <VoicesView
-                  config={config}
-                  previewingId={previewingId}
-                  onSaveConfig={handleSaveConfig}
-                />
-              )}
-              {tab === 'vr' && <VrRoutingView telemetry={telemetry} />}
-              {tab === 'settings' && (
-                <SettingsView
-                  config={config}
-                  configPath={configPath}
-                  onSaveConfig={handleSaveConfig}
-                />
-              )}
-            </motion.div>
-          </AnimatePresence>
-        )}
-      </main>
+      {/* Main Content — direct mount transition without AnimatePresence mode="wait" to prevent blank-screen lockups */}
+      {!config ? (
+        <div className="flex flex-1 items-center justify-center text-xs text-zinc-500">
+          正在加载 pipe-vmic 配置...
+        </div>
+      ) : tab === 'speak' ? (
+        <motion.main
+          key="speak"
+          initial={{ opacity: 0, y: 6 }}
+          animate={{ opacity: 1, y: 0 }}
+          transition={{ duration: 0.18, ease: [0.22, 1, 0.36, 1] }}
+          className="mx-auto flex w-full max-w-[1440px] flex-1 flex-col overflow-hidden"
+        >
+          <SpeakView
+            config={config}
+            telemetry={telemetry}
+            history={history}
+            statusText={statusText}
+            onSaveConfig={handleSaveConfig}
+          />
+        </motion.main>
+      ) : (
+        <motion.main
+          key={tab}
+          initial={{ opacity: 0, y: 6 }}
+          animate={{ opacity: 1, y: 0 }}
+          transition={{ duration: 0.18, ease: [0.22, 1, 0.36, 1] }}
+          className="mx-auto w-full max-w-6xl flex-1 px-4 py-6"
+        >
+          {tab === 'voices' && (
+            <VoicesView
+              config={config}
+              previewingId={previewingId}
+              onSaveConfig={handleSaveConfig}
+            />
+          )}
+          {tab === 'vr' && <VrRoutingView telemetry={telemetry} />}
+          {tab === 'settings' && (
+            <SettingsView
+              config={config}
+              configPath={configPath}
+              onSaveConfig={handleSaveConfig}
+            />
+          )}
+        </motion.main>
+      )}
     </div>
   );
 }
