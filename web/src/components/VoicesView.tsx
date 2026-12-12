@@ -460,9 +460,16 @@ export function VoicesView({ config, previewingId, onSaveConfig }: VoicesViewPro
             <Download className="h-3.5 w-3.5" />
             {importing ? '导入中...' : '直接导入'}
           </button>
-          <span className="ml-auto flex items-center gap-1 text-[11px] text-zinc-500">
-            <Headphones className="h-3 w-3" />
-            优先播放官方样本，不可用时自动用 s3-pro-free 免费试听（仅耳机）
+          <span className="ml-auto flex items-center gap-2 text-[11px] text-zinc-500">
+            {total > 0 && (
+              <span className="rounded-md bg-white/[0.04] px-2 py-0.5 font-mono text-[10px] text-zinc-400">
+                共 {total.toLocaleString()} 个
+              </span>
+            )}
+            <span className="inline-flex items-center gap-1">
+              <Headphones className="h-3 w-3" />
+              免费试听（仅耳机）
+            </span>
           </span>
         </div>
       </div>

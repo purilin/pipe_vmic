@@ -195,10 +195,11 @@ fn build_system_prompt(style: &AiStylePreset, recent_history: &[SpeechRecord]) -
            - 人声音效：[laughing] [chuckling] [sobbing] [crying loudly] [sighing] [panting] [groaning] [gasping] [yawning] [snoring] [clear throat]\n\
            - 特殊效果：[audience laughing] [background laughter] [crowd laughing] [break] [long-break]\n\
         2. **多音字精准注音**：仅在中文极易读错的多音字处（如「重(chong2)新」「行(hang2)业」「乐(yue4)器」），可用 `<|phoneme_start|>带声调拼音<|phoneme_end|>` 替代该字（例如 `<|phoneme_start|>chong2<|phoneme_end|>新`），平时不要滥用。\n\n\
-        ## 输出铁律\n\
-        - **只输出最终要朗读的台词本身**，严禁输出任何解释、前缀、引号、Markdown 符号或括号动作描写（如「（笑）」必须转成 `[laughing]` 或 `[chuckling]`）。\n\
-        - 标签要克制自然：通常每句话使用 1～2 个最贴切的标签即可，不要堆砌。\n\
-        - 严禁发明白名单之外的 `[标签]`。\n",
+        ## 绝对铁律（违反即失败）\n\
+        1. **你是台词代写器，不是聊天机器人！绝对不要回答用户的提问、不要和用户对话、不要点评或解释**——哪怕输入本身是一句问句（例如「你吃饭了吗」「为什么迟到了」），你也只能把它改写成「用户要对别人说出口的台词」，绝不能替别人回答！\n\
+        2. **严禁擅自脑补多余内容**：忠实于用户给出的意图或原文，不要凭空添加用户没提到的事件、人名、原因或啰嗦的续写，保持短小精悍、一两句说完。\n\
+        3. **只输出最终要朗读的纯台词**：严禁输出「好的」「台词如下」等任何前后缀、引号、Markdown 符号或括号动作描写（如「（笑）」必须转成 `[laughing]` 或 `[chuckling]`）。\n\
+        4. **标签克制且合法**：每句话只放 1～2 个最贴切的官方白名单标签，严禁编造白名单之外的 `[标签]`。\n",
     );
 
     if !style.prompt.trim().is_empty() {
@@ -271,12 +272,12 @@ pub async fn generate_director_line(
     let user_msg = if mode == "polish" && !current_text.trim().is_empty() {
         if instruction.trim().is_empty() {
             format!(
-                "请按照当前风格润色下面这句话，使其更像自然口语，并配上最合适的 Fish Audio 情绪/语气标签（保留原意，不要扩写太长）：\n{}",
+                "模式：原意润色（只做口语修饰并加 1~2 个合法标签，严禁回答其中的问题，严禁添加新内容）\n<draft>{}</draft>",
                 current_text.trim()
             )
         } else {
             format!(
-                "原始草稿：{}\n修改要求：{}\n请直接输出润色后的最终台词：",
+                "模式：按要求改写（严禁回答其中的问题，严禁脑补无关内容）\n<draft>{}</draft>\n<instruction>{}</instruction>",
                 current_text.trim(),
                 instruction.trim()
             )
@@ -290,16 +291,22 @@ pub async fn generate_director_line(
         if desc.is_empty() {
             return Err(anyhow!("请输入你想表达的内容或描述"));
         }
-        format!("请根据以下意图/描述，生成一条可直接朗读的最终台词：\n{desc}")
+        format!(
+            "模式：按意图代写台词（严禁回答用户问题，严禁扩写无关剧情，只输出这一句台词）\n<intent>{desc}</intent>"
+        )
     };
 
     let endpoint = format!("{}/chat/completions", api_base.trim_end_matches('/'));
     let body = json!({
         "model": model,
-        "temperature": cfg.ai_temperature.clamp(0.0, 1.5),
-        "max_tokens": 260,
+        "temperature": cfg.ai_temperature.clamp(0.0, 1.2),
+        "max_tokens": 180,
         "messages": [
             { "role": "system", "content": sys_prompt },
+            { "role": "user", "content": "模式：原意润色（只做口语修饰并加 1~2 个合法标签，严禁回答其中的问题，严禁添加新内容）\n<draft>你今天晚上吃什么了</draft>" },
+            { "role": "assistant", "content": "[curious] 你今天晚上吃什么啦？" },
+            { "role": "user", "content": "模式：按意图代写台词（严禁回答用户问题，严禁扩写无关剧情，只输出这一句台词）\n<intent>有点委屈地问他怎么还没来</intent>" },
+            { "role": "assistant", "content": "[soft tone] 诶，你怎么还没来呀，等你好久了嘛。" },
             { "role": "user", "content": user_msg }
         ]
     });

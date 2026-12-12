@@ -41,7 +41,7 @@ fn default_ai_styles() -> Vec<AiStylePreset> {
         },
         AiStylePreset {
             id: "cute".into(),
-            name: "软萌可爱（默认）".into(),
+            name: "软萌可爱".into(),
             description: "轻快软糯、带点俏皮撒娇与治愈感".into(),
             prompt: "说话风格软萌可爱、轻快亲近，像熟络又元气的好朋友在语音连麦。句子偏短有呼吸感，偶尔自然地在句尾带一点「呀」「嘛」「诶」「哒」「啦」等柔和语气词，委屈或害羞时可以轻轻拖一点小情绪，俏皮时带点轻笑。善用 [happy]、[delighted]、[soft tone]、[chuckling]、[excited]、[embarrassed]、[curious]、[break] 等 Fish Audio 标签，自然灵动、不油腻不刻意。".into(),
         },

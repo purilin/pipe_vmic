@@ -274,8 +274,15 @@ export function SpeakView({
     lastOriginal: string;
     lastMode: 'generate' | 'polish';
   } | null>(null);
+  const aiMetaRef = useRef(aiResultMeta);
+  aiMetaRef.current = aiResultMeta;
+  const aiModeRef = useRef(aiMode);
+  aiModeRef.current = aiMode;
+  const rerollFnRef = useRef<(() => void) | null>(null);
+  const restoreFnRef = useRef<(() => void) | null>(null);
   const aiStyles = config.ai_styles ?? [];
   const activeStyleId = config.ai_active_style_id || aiStyles[0]?.id || 'cute';
+  const activeStyleObj = aiStyles.find((st) => st.id === activeStyleId) ?? aiStyles[0];
   const [hasContent, setHasContent] = useState(false);
   const [sending, setSending] = useState(false);
   const [pttBusy, setPttBusy] = useState(false);
@@ -622,6 +629,28 @@ export function SpeakView({
         requestAnimationFrame(() => editorRef.current?.focus());
         return;
       }
+      // Alt+R (or Ctrl+R while AI result review bar is open) -> 换一句 (regenerate)
+      if (
+        aiMetaRef.current &&
+        !aiModeRef.current &&
+        e.key.toLowerCase() === 'r' &&
+        (e.altKey || e.ctrlKey || e.metaKey)
+      ) {
+        e.preventDefault();
+        rerollFnRef.current?.();
+        return;
+      }
+      // Alt+Z while AI result review bar is open -> 还原原文
+      if (
+        aiMetaRef.current &&
+        !aiModeRef.current &&
+        e.altKey &&
+        e.key.toLowerCase() === 'z'
+      ) {
+        e.preventDefault();
+        restoreFnRef.current?.();
+        return;
+      }
       if ((e.altKey && e.key.toLowerCase() === 'p') || (e.ctrlKey && e.key === ';')) {
         e.preventDefault();
         setPhonemeOpen((prev) => {
@@ -695,6 +724,22 @@ export function SpeakView({
     } finally {
       setAiBusy(false);
     }
+  };
+
+  rerollFnRef.current = () => {
+    const meta = aiMetaRef.current;
+    if (!meta || aiBusy) return;
+    runAiDirector(
+      meta.lastMode,
+      meta.lastInstruction,
+      meta.lastMode === 'polish' ? meta.lastOriginal : ''
+    );
+  };
+  restoreFnRef.current = () => {
+    const meta = aiMetaRef.current;
+    if (!meta) return;
+    loadTextIntoEditor(meta.lastOriginal);
+    setAiResultMeta(null);
   };
 
   const handleSend = async (interrupt = false, overrideText?: string) => {
@@ -1361,7 +1406,7 @@ export function SpeakView({
                       className="inline-flex items-center gap-1 rounded-lg border border-violet-400/30 bg-violet-500/15 px-2 py-0.5 text-[11px] text-violet-100 hover:bg-violet-500/25 disabled:opacity-40"
                     >
                       <RefreshCw className={cn('h-3 w-3', aiBusy && 'animate-spin')} />
-                      换一句
+                      换一句 <span className="font-mono text-[10px] opacity-70">Alt+R</span>
                     </button>
                     <button
                       type="button"
@@ -1372,7 +1417,7 @@ export function SpeakView({
                       className="inline-flex items-center gap-1 rounded-lg border border-white/10 bg-white/[0.04] px-2 py-0.5 text-[11px] text-zinc-300 hover:bg-white/[0.1]"
                     >
                       <Undo2 className="h-3 w-3" />
-                      还原
+                      还原 <span className="font-mono text-[10px] opacity-70">Alt+Z</span>
                     </button>
                     <button
                       type="button"
@@ -1566,9 +1611,9 @@ export function SpeakView({
                 />
               </div>
 
-              {/* Compact Bottom Action Bar */}
-              <div className="mt-2.5 flex flex-wrap items-center justify-between gap-2 border-t border-white/[0.06] pt-2.5">
-                <div className="flex flex-wrap items-center gap-1.5">
+              {/* Compact Single-Row Bottom Action Bar */}
+              <div className="mt-2.5 flex items-center justify-between gap-2 border-t border-white/[0.06] pt-2.5">
+                <div className="flex min-w-0 items-center gap-1.5 overflow-x-auto no-scrollbar">
                   {/* PTT */}
                   <div className="relative">
                     {telemetry.ptt && (
@@ -1591,7 +1636,7 @@ export function SpeakView({
                       }}
                       onTouchEnd={stopPtt}
                       className={cn(
-                        'relative inline-flex items-center gap-1 rounded-lg border px-2.5 py-1.5 text-[11px] font-medium transition-colors select-none',
+                        'relative inline-flex shrink-0 items-center gap-1 rounded-lg border px-2 py-1.5 text-[11px] font-medium whitespace-nowrap transition-colors select-none',
                         telemetry.ptt
                           ? 'border-amber-400/60 bg-amber-400/15 text-amber-200'
                           : 'border-white/[0.08] bg-white/[0.03] text-zinc-300 hover:bg-white/[0.08]'
@@ -1607,7 +1652,7 @@ export function SpeakView({
                     type="button"
                     onClick={() => toggleVad(!telemetry.vad)}
                     className={cn(
-                      'inline-flex items-center gap-1 rounded-lg border px-2.5 py-1.5 text-[11px] font-medium transition-colors',
+                      'inline-flex shrink-0 items-center gap-1 rounded-lg border px-2 py-1.5 text-[11px] font-medium whitespace-nowrap transition-colors',
                       telemetry.vad
                         ? 'border-emerald-500/40 bg-emerald-500/10 text-emerald-300'
                         : 'border-white/[0.08] bg-white/[0.02] text-zinc-400 hover:text-zinc-200'
@@ -1616,6 +1661,8 @@ export function SpeakView({
                     <Radio className="h-3.5 w-3.5" />
                     VAD
                   </button>
+
+                  <span className="mx-0.5 h-3.5 w-px shrink-0 bg-white/[0.08]" />
 
                   {/* Full Fish Audio Emotion Drawer Toggle */}
                   <button
@@ -1630,7 +1677,7 @@ export function SpeakView({
                       }
                     }}
                     className={cn(
-                      'inline-flex items-center gap-1 rounded-lg border px-2.5 py-1.5 text-[11px] font-medium transition-colors',
+                      'inline-flex shrink-0 items-center gap-1 rounded-lg border px-2 py-1.5 text-[11px] font-medium whitespace-nowrap transition-colors',
                       emotionOpen
                         ? 'border-emerald-400/50 bg-emerald-400/15 text-emerald-200'
                         : 'border-emerald-400/20 bg-emerald-400/[0.05] text-emerald-300/90 hover:bg-emerald-400/15'
@@ -1653,7 +1700,7 @@ export function SpeakView({
                       }
                     }}
                     className={cn(
-                      'inline-flex items-center gap-1 rounded-lg border px-2.5 py-1.5 text-[11px] font-medium transition-colors',
+                      'inline-flex shrink-0 items-center gap-1 rounded-lg border px-2 py-1.5 text-[11px] font-medium whitespace-nowrap transition-colors',
                       phonemeOpen
                         ? 'border-amber-400/50 bg-amber-400/15 text-amber-200'
                         : 'border-amber-400/20 bg-amber-400/[0.05] text-amber-300/90 hover:bg-amber-400/15'
@@ -1663,53 +1710,37 @@ export function SpeakView({
                     注音
                   </button>
 
+                  <span className="mx-0.5 h-3.5 w-px shrink-0 bg-white/[0.08]" />
+
                   {/* AI Director Mode Toggle */}
                   <button
                     type="button"
-                    title="AI 台词导演 (Ctrl+K)：描述意图生成带 Fish Audio 情绪与注音的台词，手动确认后发送"
+                    title={`AI 台词导演 (Ctrl+K) · 当前风格：${activeStyleObj?.name || '软萌可爱'}`}
                     onClick={() => {
                       setAiMode((v) => !v);
                       requestAnimationFrame(() => editorRef.current?.focus());
                     }}
                     className={cn(
-                      'inline-flex items-center gap-1 rounded-lg border px-2.5 py-1.5 text-[11px] font-medium transition-colors',
+                      'inline-flex shrink-0 items-center gap-1 rounded-lg border px-2.5 py-1.5 text-[11px] font-medium whitespace-nowrap transition-colors',
                       aiMode
                         ? 'border-violet-400/55 bg-violet-500/20 text-violet-200'
                         : 'border-violet-400/20 bg-violet-500/[0.06] text-violet-300/90 hover:bg-violet-500/15'
                     )}
                   >
                     <Wand2 className={cn('h-3.5 w-3.5', aiBusy && 'animate-spin')} />
-                    {aiBusy ? '生成中...' : 'AI 导演'}
+                    {aiBusy ? '生成中' : 'AI 导演'}
                   </button>
-
-                  {/* Quick Style Selector & One-Click Polish in normal mode */}
-                  {!aiMode && aiStyles.length > 0 && (
-                    <select
-                      value={activeStyleId}
-                      onChange={(e) =>
-                        onSaveConfig({ ...config, ai_active_style_id: e.target.value }, true)
-                      }
-                      title="切换 AI 台词风格预设"
-                      className="max-w-[116px] truncate rounded-lg border border-white/[0.08] bg-zinc-950/90 px-2 py-1.5 text-[11px] text-zinc-400 outline-none hover:text-zinc-200"
-                    >
-                      {aiStyles.map((st) => (
-                        <option key={st.id} value={st.id}>
-                          {st.name}
-                        </option>
-                      ))}
-                    </select>
-                  )}
 
                   {!aiMode && hasContent && (
                     <button
                       type="button"
                       disabled={aiBusy}
-                      title="按当前 AI 风格润色输入框里的文本并添加 Fish Audio 语气标签"
+                      title={`按「${activeStyleObj?.name || '软萌可爱'}」润色当前内容并添加情绪标签`}
                       onClick={() => {
                         const txt = serializeEditor(editorRef.current).trim();
                         if (txt) runAiDirector('polish', '', txt);
                       }}
-                      className="inline-flex items-center gap-1 rounded-lg border border-violet-400/25 bg-violet-500/10 px-2 py-1.5 text-[11px] text-violet-200 transition-colors hover:bg-violet-500/20 disabled:opacity-40"
+                      className="inline-flex shrink-0 items-center gap-1 rounded-lg border border-violet-400/25 bg-violet-500/10 px-2 py-1.5 text-[11px] text-violet-200 whitespace-nowrap transition-colors hover:bg-violet-500/20 disabled:opacity-40"
                     >
                       <Sparkles className="h-3 w-3" />
                       润色
@@ -1717,12 +1748,12 @@ export function SpeakView({
                   )}
                 </div>
 
-                <div className="flex items-center gap-1.5">
+                <div className="flex shrink-0 items-center gap-1.5">
                   <motion.button
                     whileTap={{ scale: 0.94 }}
                     type="button"
                     onClick={() => api.interrupt()}
-                    className="inline-flex items-center gap-1 rounded-lg border border-white/[0.08] bg-white/[0.03] px-2.5 py-1.5 text-[11px] text-zinc-400 transition-colors hover:border-red-500/30 hover:bg-red-500/10 hover:text-red-300"
+                    className="inline-flex shrink-0 items-center gap-1 rounded-lg border border-white/[0.08] bg-white/[0.03] px-2.5 py-1.5 text-[11px] text-zinc-400 whitespace-nowrap transition-colors hover:border-red-500/30 hover:bg-red-500/10 hover:text-red-300"
                   >
                     <Square className="h-2.5 w-2.5 fill-current" />
                     打断
@@ -1732,7 +1763,7 @@ export function SpeakView({
                     type="button"
                     disabled={sending || !hasContent}
                     onClick={() => handleSend(false)}
-                    className="inline-flex items-center gap-1.5 rounded-lg bg-zinc-100 px-3.5 py-1.5 text-xs font-semibold text-zinc-950 transition-all hover:bg-white disabled:cursor-not-allowed disabled:opacity-35"
+                    className="inline-flex shrink-0 items-center gap-1.5 rounded-lg bg-zinc-100 px-3.5 py-1.5 text-xs font-semibold text-zinc-950 whitespace-nowrap transition-all hover:bg-white disabled:cursor-not-allowed disabled:opacity-35"
                   >
                     {aiMode ? <Wand2 className="h-3.5 w-3.5" /> : <Send className="h-3.5 w-3.5" />}
                     {aiMode ? (aiBusy ? '生成中' : '生成台词') : '发送'}
