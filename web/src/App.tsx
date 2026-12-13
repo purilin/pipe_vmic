@@ -220,6 +220,7 @@ export default function App() {
           <OverlayView
             config={config}
             telemetry={telemetry}
+            history={history}
             favorites={favorites}
             onSaveConfig={handleSaveConfig}
             onRefresh={loadInitial}

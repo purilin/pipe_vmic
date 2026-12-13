@@ -22,6 +22,7 @@ import {
   Wand2,
   RefreshCw,
   Check,
+  Clock,
   X,
 } from 'lucide-react';
 import { toast } from 'sonner';
@@ -290,6 +291,10 @@ export function SpeakView({
   const [activeSlash, setActiveSlash] = useState<ActiveSlashInfo | null>(null);
   const [slashIdx, setSlashIdx] = useState(0);
 
+  // Leading-# audio quick-replay palette (favorites -> recent cached history)
+  const [hashQuery, setHashQuery] = useState<string | null>(null);
+  const [hashIdx, setHashIdx] = useState(0);
+
   // Phoneme drawer (Alt+P / Ctrl+;)
   const [phonemeOpen, setPhonemeOpen] = useState(false);
   const [pinyinInput, setPinyinInput] = useState('');
@@ -406,6 +411,71 @@ export function SpeakView({
     return opts.slice(0, 10);
   }, [activeSlash]);
 
+  const hashOptions = useMemo(() => {
+    if (hashQuery === null) return [];
+    const q = hashQuery.toLowerCase();
+    const list: {
+      key: string;
+      kind: 'favorite' | 'history';
+      favId?: string;
+      histId?: number;
+      text: string;
+      voiceName: string;
+      meta: string;
+    }[] = [];
+
+    // 1. Favorites first
+    for (const fav of favorites) {
+      if (!q || fav.text.toLowerCase().includes(q) || fav.voice_name.toLowerCase().includes(q)) {
+        list.push({
+          key: `fav-${fav.id}`,
+          kind: 'favorite',
+          favId: fav.id,
+          text: fav.text,
+          voiceName: fav.voice_name,
+          meta: `${(fav.duration_ms / 1000).toFixed(1)}s`,
+        });
+      }
+    }
+
+    // 2. Recent cached history clips (newest first)
+    for (let i = history.length - 1; i >= 0; i--) {
+      const h = history[i];
+      if (!h.has_audio || h.id === undefined) continue;
+      if (!q || h.text.toLowerCase().includes(q) || h.voice_name.toLowerCase().includes(q)) {
+        list.push({
+          key: `hist-${h.id}`,
+          kind: 'history',
+          histId: h.id,
+          text: h.text,
+          voiceName: h.voice_name,
+          meta: h.timestamp,
+        });
+      }
+    }
+
+    return list.slice(0, 12);
+  }, [hashQuery, favorites, history]);
+
+  const playHashOption = async (opt: (typeof hashOptions)[number]) => {
+    try {
+      if (opt.kind === 'favorite' && opt.favId) {
+        await api.playFavorite(opt.favId, true);
+      } else if (opt.kind === 'history' && opt.histId !== undefined) {
+        await api.replayHistory(opt.histId, true);
+      }
+      if (editorRef.current) {
+        editorRef.current.innerHTML = '';
+      }
+      setHasContent(false);
+      setHashQuery(null);
+      setHashIdx(0);
+      setActiveSlash(null);
+    } catch (e) {
+      toast.error(e instanceof Error ? e.message : String(e));
+    }
+  };
+
   const filteredDrawerEmotions = useMemo(() => {
     const q = emotionQuery.trim().toLowerCase();
     return EMOTION_TAGS.filter((item) => {
@@ -492,10 +562,18 @@ export function SpeakView({
   };
 
   const syncEditorState = () => {
-    const raw = serializeEditor(editorRef.current).trim();
+    const fullRaw = serializeEditor(editorRef.current);
+    const raw = fullRaw.trim();
     setHasContent(raw.length > 0);
     setPulseSeq((n) => n + 1);
-    detectSlashAtCaret();
+    if (fullRaw.startsWith('#')) {
+      setHashQuery(fullRaw.slice(1).trim());
+      setHashIdx(0);
+      setActiveSlash(null);
+    } else {
+      setHashQuery(null);
+      detectSlashAtCaret();
+    }
   };
 
   const insertChipAtRange = (
@@ -1145,6 +1223,73 @@ export function SpeakView({
         {/* BOTTOM DOCKED COMPOSER (LLM Client Style) */}
         <div className="shrink-0 px-4 pb-4 pt-2 sm:px-8">
           <div className="relative mx-auto max-w-2xl">
+            {/* Upward Floating Leading-# Audio Quick-Replay Palette (Favorites -> Recent) */}
+            <AnimatePresence>
+              {hashQuery !== null && (
+                <motion.div
+                  initial={{ opacity: 0, y: 6, scale: 0.98 }}
+                  animate={{ opacity: 1, y: 0, scale: 1 }}
+                  exit={{ opacity: 0, y: 6, scale: 0.98 }}
+                  transition={SPRING_SNAPPY}
+                  className="absolute bottom-full left-0 right-0 z-30 mb-2 rounded-2xl border border-white/15 bg-[#141419]/98 p-2 shadow-2xl backdrop-blur-xl"
+                >
+                  <div className="mb-1 flex items-center justify-between px-2 py-0.5 text-[10px] text-zinc-500">
+                    <span># 音频速发（收藏 → 最近） · Tab 切换 · Enter 零额度重播 · Esc 关闭</span>
+                    <span className="font-mono">#{hashQuery}</span>
+                  </div>
+                  {hashOptions.length === 0 ? (
+                    <div className="px-2.5 py-2 text-center text-xs text-zinc-500">
+                      没有匹配的可重播音频
+                    </div>
+                  ) : (
+                    <div className="max-h-60 space-y-0.5 overflow-y-auto">
+                      {hashOptions.map((opt, idx) => {
+                        const active = idx === hashIdx;
+                        return (
+                          <button
+                            key={opt.key}
+                            type="button"
+                            onMouseEnter={() => setHashIdx(idx)}
+                            onMouseDown={(e) => {
+                              e.preventDefault();
+                              playHashOption(opt);
+                            }}
+                            className={cn(
+                              'flex w-full items-center justify-between gap-2 rounded-lg px-2.5 py-1.5 text-left text-xs transition-colors',
+                              active ? 'bg-white/[0.11] text-white' : 'text-zinc-300 hover:bg-white/[0.05]'
+                            )}
+                          >
+                            <div className="flex min-w-0 items-center gap-2">
+                              <span
+                                className={cn(
+                                  'inline-flex shrink-0 items-center gap-1 rounded px-1.5 py-0.5 font-mono text-[10px]',
+                                  opt.kind === 'favorite'
+                                    ? 'bg-amber-400/15 text-amber-300'
+                                    : 'bg-sky-400/15 text-sky-300'
+                                )}
+                              >
+                                {opt.kind === 'favorite' ? (
+                                  <Star className="h-2.5 w-2.5 fill-amber-400 text-amber-400" />
+                                ) : (
+                                  <Clock className="h-2.5 w-2.5" />
+                                )}
+                                {opt.kind === 'favorite' ? '收藏' : '最近'}
+                              </span>
+                              <span className="truncate font-medium">{opt.text}</span>
+                            </div>
+                            <span className="flex shrink-0 items-center gap-1 font-mono text-[10px] text-zinc-500">
+                              {opt.voiceName} · {opt.meta}
+                              {active && <CornerDownLeft className="h-2.5 w-2.5 text-zinc-300" />}
+                            </span>
+                          </button>
+                        );
+                      })}
+                    </div>
+                  )}
+                </motion.div>
+              )}
+            </AnimatePresence>
+
             {/* Upward Floating Inline Slash Palette */}
             <AnimatePresence>
               {activeSlash && slashOptions.length > 0 && (
@@ -1525,6 +1670,46 @@ export function SpeakView({
                     const composing = e.nativeEvent.isComposing || e.keyCode === 229;
                     if (composing) return;
                     isComposingRef.current = false;
+
+                    if (hashQuery !== null) {
+                      if (e.key === 'Escape') {
+                        e.preventDefault();
+                        e.stopPropagation();
+                        setHashQuery(null);
+                        return;
+                      }
+                      if (hashOptions.length > 0) {
+                        if (e.key === 'Tab') {
+                          e.preventDefault();
+                          e.stopPropagation();
+                          setHashIdx((i) =>
+                            e.shiftKey
+                              ? (i - 1 + hashOptions.length) % hashOptions.length
+                              : (i + 1) % hashOptions.length
+                          );
+                          return;
+                        }
+                        if (e.key === 'ArrowDown') {
+                          e.preventDefault();
+                          e.stopPropagation();
+                          setHashIdx((i) => (i + 1) % hashOptions.length);
+                          return;
+                        }
+                        if (e.key === 'ArrowUp') {
+                          e.preventDefault();
+                          e.stopPropagation();
+                          setHashIdx((i) => (i - 1 + hashOptions.length) % hashOptions.length);
+                          return;
+                        }
+                        if (e.key === 'Enter' && !e.shiftKey && !e.ctrlKey && !e.metaKey) {
+                          e.preventDefault();
+                          e.stopPropagation();
+                          const opt = hashOptions[hashIdx] ?? hashOptions[0];
+                          if (opt) playHashOption(opt);
+                          return;
+                        }
+                      }
+                    }
 
                     if (activeSlash && slashOptions.length > 0) {
                       if (e.key === 'Tab') {

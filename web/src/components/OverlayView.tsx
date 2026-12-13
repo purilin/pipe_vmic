@@ -1,6 +1,7 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   Check,
+  Clock,
   ChevronDown,
   Mic,
   Pin,
@@ -19,9 +20,11 @@ import {
 import { toast } from 'sonner';
 import { api } from '../api';
 import {
+  EMOTION_CATEGORY_LABELS,
   EMOTION_TAGS,
   type AppConfig,
   type FavoriteClip,
+  type SpeechRecord,
   type TelemetryState,
 } from '../types';
 import { cn } from './ui';
@@ -29,6 +32,7 @@ import { cn } from './ui';
 interface OverlayViewProps {
   config: AppConfig;
   telemetry: TelemetryState;
+  history: SpeechRecord[];
   favorites: FavoriteClip[];
   onSaveConfig: (next: AppConfig, silent?: boolean) => Promise<void>;
   onRefresh: () => Promise<void>;
@@ -68,6 +72,43 @@ const EMOTION_LABEL_MAP: Record<string, string> = (() => {
   }
   return m;
 })();
+
+const COMMON_POLYPHONES: { char: string; readings: { pinyin: string; hint: string }[] }[] = [
+  { char: '行', readings: [{ pinyin: 'hang2', hint: '银行' }, { pinyin: 'xing2', hint: '行走' }] },
+  { char: '乐', readings: [{ pinyin: 'yue4', hint: '音乐' }, { pinyin: 'le4', hint: '快乐' }] },
+  { char: '重', readings: [{ pinyin: 'chong2', hint: '重新' }, { pinyin: 'zhong4', hint: '重要' }] },
+  { char: '长', readings: [{ pinyin: 'chang2', hint: '长短' }, { pinyin: 'zhang3', hint: '成长' }] },
+  { char: '还', readings: [{ pinyin: 'hai2', hint: '还有' }, { pinyin: 'huan2', hint: '归还' }] },
+  { char: '觉', readings: [{ pinyin: 'jue2', hint: '觉得' }, { pinyin: 'jiao4', hint: '睡觉' }] },
+  { char: '调', readings: [{ pinyin: 'tiao2', hint: '调整' }, { pinyin: 'diao4', hint: '声调' }] },
+  { char: '数', readings: [{ pinyin: 'shu4', hint: '数字' }, { pinyin: 'shu3', hint: '数数' }] },
+];
+
+const TONES = [
+  { num: '1', mark: 'ˉ', label: '一声' },
+  { num: '2', mark: 'ˊ', label: '二声' },
+  { num: '3', mark: 'ˇ', label: '三声' },
+  { num: '4', mark: 'ˋ', label: '四声' },
+] as const;
+
+interface OverlaySlashOption {
+  id: string;
+  kind: 'phoneme' | 'emotion';
+  label: string;
+  chipLabel: string;
+  hint: string;
+  rawToken: string;
+}
+
+interface HashAudioOption {
+  key: string;
+  kind: 'favorite' | 'history';
+  favId?: string;
+  histId?: number;
+  text: string;
+  voiceName: string;
+  meta: string;
+}
 
 const TOKEN_REGEX =
   /(<\|phoneme_start\|>.*?<\|phoneme_end\|>|@[a-zA-Z]{1,6}[1-5]\b|\[[a-zA-Z0-9_\- ]+\])/g;
@@ -163,6 +204,7 @@ type OpenMenu = 'none' | 'voice' | 'style';
 export function OverlayView({
   config,
   telemetry,
+  history,
   favorites,
   onSaveConfig,
   onRefresh,
@@ -187,9 +229,13 @@ export function OverlayView({
   const [aiPreview, setAiPreview] = useState<{ text: string; styleName: string } | null>(null);
   const [confirmFlashSeq, setConfirmFlashSeq] = useState(0);
 
-  // Slash emotion completion
+  // Slash emotion & phoneme completion
   const [slashQuery, setSlashQuery] = useState<string | null>(null);
   const [slashIndex, setSlashIndex] = useState(0);
+
+  // Leading-# audio quick-replay (favorites -> recent cached history)
+  const [hashQuery, setHashQuery] = useState<string | null>(null);
+  const [hashIndex, setHashIndex] = useState(0);
 
   useEffect(() => {
     setPinned(!(config.overlay_auto_hide ?? true));
@@ -236,21 +282,152 @@ export function OverlayView({
   }, [focusEditor, onRefresh]);
 
   const syncHasText = useCallback(() => {
-    const raw = serializeComposer(editorRef.current).trim();
-    setHasText(raw.length > 0);
+    const raw = serializeComposer(editorRef.current);
+    const trimmed = raw.trim();
+    setHasText(trimmed.length > 0);
+    if (raw.startsWith('#')) {
+      setHashQuery(raw.slice(1).trim());
+      setHashIndex(0);
+    } else {
+      setHashQuery(null);
+    }
   }, []);
 
-  const slashCandidates = useMemo(() => {
-    if (slashQuery === null) return [];
-    const q = slashQuery.toLowerCase();
-    return EMOTION_TAGS.filter(
-      (e) =>
-        !q ||
-        e.tag.toLowerCase().includes(q) ||
-        e.label.toLowerCase().includes(q) ||
-        (e.aliases && e.aliases.some((a) => a.toLowerCase().includes(q)))
-    ).slice(0, 8);
-  }, [slashQuery]);
+  const slashCandidates = useMemo<OverlaySlashOption[]>(() => {
+    if (slashQuery === null || hashQuery !== null) return [];
+    const q = slashQuery.trim().toLowerCase();
+    const opts: OverlaySlashOption[] = [];
+
+    // 1. Explicit pinyin with tone digit (e.g. /hang2)
+    if (/^[a-z]{1,6}[1-5]$/.test(q)) {
+      opts.push({
+        id: `ph-exact-${q}`,
+        kind: 'phoneme',
+        label: q,
+        chipLabel: q,
+        hint: `注音 ‹${q}›`,
+        rawToken: `<|phoneme_start|>${q}<|phoneme_end|>`,
+      });
+    }
+
+    // 2. Fish Audio Emotions / Tones / Audio Effects
+    const scoredEmotions: { score: number; opt: OverlaySlashOption }[] = [];
+    for (const item of EMOTION_TAGS) {
+      const name = item.tag.slice(1, -1).toLowerCase();
+      const aliases = item.aliases ?? [];
+      let score = 999;
+      if (!q) {
+        if (item.popular) score = 10;
+        else continue;
+      } else if (name === q || aliases.includes(q)) {
+        score = 0;
+      } else if (name.startsWith(q) || aliases.some((a) => a.startsWith(q))) {
+        score = item.popular ? 1 : 2;
+      } else if (item.label === q) {
+        score = 1;
+      } else if (item.label.includes(q)) {
+        score = item.popular ? 3 : 4;
+      } else if (name.includes(q) || aliases.some((a) => a.includes(q))) {
+        score = 5;
+      }
+      if (score < 999) {
+        scoredEmotions.push({
+          score,
+          opt: {
+            id: `emo-${name}`,
+            kind: 'emotion',
+            label: `${item.label} · ${EMOTION_CATEGORY_LABELS[item.category]}`,
+            chipLabel: item.label,
+            hint: item.tag,
+            rawToken: `${item.tag} `,
+          },
+        });
+      }
+    }
+    scoredEmotions.sort((a, b) => a.score - b.score || a.opt.hint.length - b.opt.hint.length);
+    for (const s of scoredEmotions.slice(0, 8)) {
+      opts.push(s.opt);
+    }
+
+    // 3. Untoned pinyin (e.g. /hang -> hang1..hang4)
+    if (/^[a-z]{1,6}$/.test(q)) {
+      const exactEmotion = EMOTION_TAGS.some(
+        (e) => e.tag.slice(1, -1).toLowerCase() === q || (e.aliases ?? []).includes(q)
+      );
+      if (!exactEmotion) {
+        for (const t of TONES) {
+          opts.push({
+            id: `ph-${q}${t.num}`,
+            kind: 'phoneme',
+            label: `${q}${t.num}`,
+            chipLabel: `${q}${t.num}`,
+            hint: `${t.label} ${t.mark}`,
+            rawToken: `<|phoneme_start|>${q}${t.num}<|phoneme_end|>`,
+          });
+        }
+      }
+    }
+
+    // 4. Common polyphones (e.g. /行 -> hang2, xing2)
+    if (opts.length < 10) {
+      for (const poly of COMMON_POLYPHONES) {
+        for (const r of poly.readings) {
+          if (!q || r.pinyin.startsWith(q) || poly.char === q) {
+            if (!opts.some((o) => o.chipLabel === r.pinyin)) {
+              opts.push({
+                id: `poly-${r.pinyin}`,
+                kind: 'phoneme',
+                label: `${poly.char} · ${r.pinyin}`,
+                chipLabel: r.pinyin,
+                hint: r.hint,
+                rawToken: `<|phoneme_start|>${r.pinyin}<|phoneme_end|>`,
+              });
+            }
+          }
+        }
+      }
+    }
+
+    return opts.slice(0, 10);
+  }, [slashQuery, hashQuery]);
+
+  const hashCandidates = useMemo<HashAudioOption[]>(() => {
+    if (hashQuery === null) return [];
+    const q = hashQuery.toLowerCase();
+    const list: HashAudioOption[] = [];
+
+    // 1. Favorites first
+    for (const fav of favorites) {
+      if (!q || fav.text.toLowerCase().includes(q) || fav.voice_name.toLowerCase().includes(q)) {
+        list.push({
+          key: `fav-${fav.id}`,
+          kind: 'favorite',
+          favId: fav.id,
+          text: fav.text,
+          voiceName: fav.voice_name,
+          meta: `${(fav.duration_ms / 1000).toFixed(1)}s`,
+        });
+      }
+    }
+
+    // 2. Recent cached history clips (newest first)
+    for (let i = history.length - 1; i >= 0; i--) {
+      const h = history[i];
+      if (!h.has_audio || h.id === undefined) continue;
+      if (!q || h.text.toLowerCase().includes(q) || h.voice_name.toLowerCase().includes(q)) {
+        list.push({
+          key: `hist-${h.id}`,
+          kind: 'history',
+          histId: h.id,
+          text: h.text,
+          voiceName: h.voice_name,
+          meta: h.timestamp,
+        });
+      }
+    }
+
+    return list.slice(0, 12);
+  }, [hashQuery, favorites, history]);
 
   const checkSlashTrigger = useCallback(() => {
     const sel = window.getSelection();
@@ -273,8 +450,8 @@ export function OverlayView({
     }
   }, []);
 
-  const insertSlashEmotion = useCallback(
-    (tag: string, label: string) => {
+  const insertSlashOption = useCallback(
+    (opt: OverlaySlashOption) => {
       const el = editorRef.current;
       const sel = window.getSelection();
       if (!el || !sel || !sel.rangeCount) return;
@@ -291,7 +468,7 @@ export function OverlayView({
           range.setEnd(node, offset);
           range.deleteContents();
 
-          const chip = createChipElement(tag, 'emotion', label);
+          const chip = createChipElement(opt.rawToken, opt.kind, opt.chipLabel);
           const spacer = document.createTextNode('\u200B');
           range.insertNode(spacer);
           range.insertNode(chip);
@@ -307,6 +484,32 @@ export function OverlayView({
       syncHasText();
     },
     [syncHasText]
+  );
+
+  const handlePlayHashOption = useCallback(
+    async (opt: HashAudioOption) => {
+      try {
+        if (opt.kind === 'favorite' && opt.favId) {
+          await api.playFavorite(opt.favId, true);
+        } else if (opt.kind === 'history' && opt.histId !== undefined) {
+          await api.replayHistory(opt.histId, true);
+        }
+        if (editorRef.current) {
+          editorRef.current.innerHTML = '';
+        }
+        setHasText(false);
+        setHashQuery(null);
+        setSlashQuery(null);
+        if (!pinned) {
+          hideNativeOverlay();
+        } else {
+          focusEditor();
+        }
+      } catch (e) {
+        toast.error(e instanceof Error ? e.message : String(e));
+      }
+    },
+    [pinned, focusEditor]
   );
 
   const handleSend = useCallback(async () => {
@@ -386,6 +589,8 @@ export function OverlayView({
         if (openMenu !== 'none') {
           setOpenMenu('none');
           focusEditor();
+        } else if (hashQuery !== null) {
+          setHashQuery(null);
         } else if (slashQuery !== null) {
           setSlashQuery(null);
         } else if (aiPreview) {
@@ -420,6 +625,7 @@ export function OverlayView({
     return () => window.removeEventListener('keydown', onKeyDown);
   }, [
     openMenu,
+    hashQuery,
     slashQuery,
     aiPreview,
     showLayoutSettings,
@@ -536,7 +742,70 @@ export function OverlayView({
           </div>
         )}
 
-        {/* Floating Slash Emotion Picker */}
+        {/* Floating Leading-# Audio Quick-Replay Picker (Favorites -> Recent) */}
+        {hashQuery !== null && (
+          <div
+            style={{
+              backgroundColor: 'rgba(14, 14, 20, 0.97)',
+              boxShadow: '0 16px 40px rgba(0, 0, 0, 0.75), 0 0 0 1px rgba(255, 255, 255, 0.13)',
+            }}
+            className="rounded-xl p-1.5"
+          >
+            <div className="mb-1 flex items-center justify-between px-2 py-0.5 text-[10px] text-zinc-500">
+              <span># 音频速发（收藏 → 最近）</span>
+              <span>Tab 切换 · Enter 零额度重播</span>
+            </div>
+            {hashCandidates.length === 0 ? (
+              <div className="px-2.5 py-2 text-center text-xs text-zinc-500">
+                没有匹配的可重播音频
+              </div>
+            ) : (
+              <div className="max-h-56 space-y-0.5 overflow-y-auto">
+                {hashCandidates.map((item, idx) => {
+                  const active = idx === hashIndex;
+                  return (
+                    <button
+                      key={item.key}
+                      type="button"
+                      onMouseDown={(e) => {
+                        e.preventDefault();
+                        handlePlayHashOption(item);
+                      }}
+                      className={cn(
+                        'flex w-full items-center gap-2 rounded-lg px-2.5 py-1.5 text-left text-xs outline-none transition-colors',
+                        active
+                          ? 'bg-white/[0.12] text-zinc-100 ring-1 ring-white/20'
+                          : 'text-zinc-300 hover:bg-white/[0.06]'
+                      )}
+                    >
+                      <span
+                        className={cn(
+                          'inline-flex shrink-0 items-center gap-1 rounded px-1.5 py-0.5 text-[10px] font-medium',
+                          item.kind === 'favorite'
+                            ? 'bg-amber-400/18 text-amber-200'
+                            : 'bg-sky-400/15 text-sky-200'
+                        )}
+                      >
+                        {item.kind === 'favorite' ? (
+                          <Star className="h-2.5 w-2.5 fill-amber-400 text-amber-400" />
+                        ) : (
+                          <Clock className="h-2.5 w-2.5" />
+                        )}
+                        {item.kind === 'favorite' ? '收藏' : '最近'}
+                      </span>
+                      <span className="min-w-0 flex-1 truncate">{item.text}</span>
+                      <span className="shrink-0 font-mono text-[10px] text-zinc-500">
+                        {item.voiceName} · {item.meta}
+                      </span>
+                    </button>
+                  );
+                })}
+              </div>
+            )}
+          </div>
+        )}
+
+        {/* Floating Slash Emotion & Phoneme Picker */}
         {slashQuery !== null && slashCandidates.length > 0 && (
           <div
             style={{
@@ -545,25 +814,43 @@ export function OverlayView({
             }}
             className="rounded-xl p-1.5"
           >
-            <div className="grid grid-cols-2 gap-1 sm:grid-cols-4">
+            <div className="mb-1 flex items-center justify-between px-2 py-0.5 text-[10px] text-zinc-500">
+              <span>/ 语气标签与中文注音</span>
+              <span>Tab 切换 · Enter 插入</span>
+            </div>
+            <div className="grid grid-cols-2 gap-1 sm:grid-cols-2">
               {slashCandidates.map((item, idx) => (
                 <button
-                  key={item.tag}
+                  key={item.id}
                   type="button"
                   onMouseDown={(e) => {
                     e.preventDefault();
-                    insertSlashEmotion(item.tag, item.label);
+                    insertSlashOption(item);
                   }}
                   className={cn(
-                    'flex items-center justify-between rounded-lg px-2.5 py-1.5 text-left text-xs outline-none transition-colors',
+                    'flex items-center justify-between gap-2 rounded-lg px-2.5 py-1.5 text-left text-xs outline-none transition-colors',
                     idx === slashIndex
-                      ? 'bg-emerald-400/20 text-emerald-200 ring-1 ring-emerald-400/40'
+                      ? item.kind === 'phoneme'
+                        ? 'bg-amber-400/20 text-amber-100 ring-1 ring-amber-400/40'
+                        : 'bg-emerald-400/20 text-emerald-100 ring-1 ring-emerald-400/40'
                       : 'text-zinc-300 hover:bg-white/[0.07]'
                   )}
                 >
-                  <span className="truncate font-medium">{item.label}</span>
-                  <span className="ml-1 truncate font-mono text-[10px] text-zinc-500">
-                    {item.tag}
+                  <div className="flex min-w-0 items-center gap-1.5">
+                    <span
+                      className={cn(
+                        'shrink-0 rounded px-1 py-0.5 text-[9px] font-medium',
+                        item.kind === 'phoneme'
+                          ? 'bg-amber-400/20 text-amber-200'
+                          : 'bg-emerald-400/20 text-emerald-200'
+                      )}
+                    >
+                      {item.kind === 'phoneme' ? '注音' : '语气'}
+                    </span>
+                    <span className="truncate font-medium">{item.label}</span>
+                  </div>
+                  <span className="shrink-0 font-mono text-[10px] text-zinc-500">
+                    {item.hint}
                   </span>
                 </button>
               ))}
@@ -615,7 +902,7 @@ export function OverlayView({
             <div className="relative min-w-0 flex-1">
               {!hasText && (
                 <div className="pointer-events-none absolute inset-x-0 top-0.5 truncate text-[15px] text-zinc-500">
-                  输入台词直接发送…  <span className="text-zinc-600">/ 情绪 · ^A AI 润色</span>
+                  输入台词直接发送…  <span className="text-zinc-600">/ 语气与注音 · # 历史音频 · ^A AI</span>
                 </div>
               )}
               <div
@@ -651,7 +938,45 @@ export function OverlayView({
                   if (isComposingRef.current || e.nativeEvent.isComposing || e.keyCode === 229) {
                     return;
                   }
+                  if (hashQuery !== null && hashCandidates.length > 0) {
+                    if (e.key === 'Tab') {
+                      e.preventDefault();
+                      setHashIndex((i) =>
+                        e.shiftKey
+                          ? (i - 1 + hashCandidates.length) % hashCandidates.length
+                          : (i + 1) % hashCandidates.length
+                      );
+                      return;
+                    }
+                    if (e.key === 'ArrowDown') {
+                      e.preventDefault();
+                      setHashIndex((i) => (i + 1) % hashCandidates.length);
+                      return;
+                    }
+                    if (e.key === 'ArrowUp') {
+                      e.preventDefault();
+                      setHashIndex(
+                        (i) => (i - 1 + hashCandidates.length) % hashCandidates.length
+                      );
+                      return;
+                    }
+                    if (e.key === 'Enter' && !e.shiftKey) {
+                      e.preventDefault();
+                      const picked = hashCandidates[hashIndex] ?? hashCandidates[0];
+                      if (picked) handlePlayHashOption(picked);
+                      return;
+                    }
+                  }
                   if (slashQuery !== null && slashCandidates.length > 0) {
+                    if (e.key === 'Tab') {
+                      e.preventDefault();
+                      setSlashIndex((i) =>
+                        e.shiftKey
+                          ? (i - 1 + slashCandidates.length) % slashCandidates.length
+                          : (i + 1) % slashCandidates.length
+                      );
+                      return;
+                    }
                     if (e.key === 'ArrowRight' || e.key === 'ArrowDown') {
                       e.preventDefault();
                       setSlashIndex((i) => (i + 1) % slashCandidates.length);
@@ -664,10 +989,10 @@ export function OverlayView({
                       );
                       return;
                     }
-                    if (e.key === 'Enter' || e.key === 'Tab') {
+                    if (e.key === 'Enter' && !e.shiftKey) {
                       e.preventDefault();
-                      const picked = slashCandidates[slashIndex];
-                      if (picked) insertSlashEmotion(picked.tag, picked.label);
+                      const picked = slashCandidates[slashIndex] ?? slashCandidates[0];
+                      if (picked) insertSlashOption(picked);
                       return;
                     }
                   }

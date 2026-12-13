@@ -179,12 +179,27 @@ enum ModalMode {
     },
 }
 
+#[derive(Clone)]
+enum HashAudioTarget {
+    Favorite(String),
+    History(u64),
+}
+
+#[derive(Clone)]
+struct HashAudioEntry {
+    target: HashAudioTarget,
+    is_favorite: bool,
+    text: String,
+    meta: String,
+}
+
 struct TuiState {
     input: String,
     logs: Vec<Line<'static>>,
     sent_history: Vec<String>,
     hist_idx: Option<usize>,
     slash_selected: usize,
+    hash_selected: usize,
     busy_text: String,
     spinner_idx: usize,
     wave: [f32; 10],
@@ -228,6 +243,7 @@ impl TuiState {
             sent_history: Vec::new(),
             hist_idx: None,
             slash_selected: 0,
+            hash_selected: 0,
             busy_text: String::new(),
             spinner_idx: 0,
             wave: [0.0; 10],
@@ -245,6 +261,54 @@ impl TuiState {
             .copied()
             .filter(|(c, _)| c.starts_with(&low))
             .collect()
+    }
+
+    /// Leading-`#` audio quick-replay list: Favorites first, then recent cached history.
+    /// Strictly triggers ONLY when input starts with `#` (ignores `#` in middle of text).
+    fn filtered_hash_audio(&self, engine: &FishVMicEngine) -> Vec<HashAudioEntry> {
+        if !self.input.starts_with('#') {
+            return Vec::new();
+        }
+        let q = self.input[1..].trim().to_lowercase();
+        let mut out = Vec::new();
+
+        if let Ok(favs) = engine.favorites.read() {
+            for f in favs.iter() {
+                if q.is_empty()
+                    || f.text.to_lowercase().contains(&q)
+                    || f.voice_name.to_lowercase().contains(&q)
+                {
+                    out.push(HashAudioEntry {
+                        target: HashAudioTarget::Favorite(f.id.clone()),
+                        is_favorite: true,
+                        text: f.text.clone(),
+                        meta: format!("{} · {:.1}s", f.voice_name, f.duration_ms as f32 / 1000.0),
+                    });
+                }
+            }
+        }
+
+        if let Ok(hist) = engine.history.read() {
+            for h in hist.iter().rev() {
+                if !h.has_audio {
+                    continue;
+                }
+                if q.is_empty()
+                    || h.text.to_lowercase().contains(&q)
+                    || h.voice_name.to_lowercase().contains(&q)
+                {
+                    out.push(HashAudioEntry {
+                        target: HashAudioTarget::History(h.id),
+                        is_favorite: false,
+                        text: h.text.clone(),
+                        meta: format!("{} · {}", h.voice_name, h.timestamp),
+                    });
+                }
+            }
+        }
+
+        out.truncate(12);
+        out
     }
 }
 
@@ -512,10 +576,13 @@ pub async fn run_tui(engine: Arc<FishVMicEngine>, enable_wivrn: bool) -> Result<
                 }
 
                 let cmds = state.filtered_commands();
+                let hash_items = state.filtered_hash_audio(&engine);
                 match key.code {
                     KeyCode::Esc => {
-                        if !cmds.is_empty() {
+                        if !cmds.is_empty() || state.input.starts_with('#') {
                             state.input.clear();
+                            state.slash_selected = 0;
+                            state.hash_selected = 0;
                         } else {
                             engine.interrupt();
                             state.busy_text.clear();
@@ -526,7 +593,9 @@ pub async fn run_tui(engine: Arc<FishVMicEngine>, enable_wivrn: bool) -> Result<
                         }
                     }
                     KeyCode::Up => {
-                        if !cmds.is_empty() {
+                        if !hash_items.is_empty() {
+                            state.hash_selected = state.hash_selected.saturating_sub(1);
+                        } else if !cmds.is_empty() {
                             state.slash_selected = state.slash_selected.saturating_sub(1);
                         } else if !state.sent_history.is_empty() {
                             let next = match state.hist_idx {
@@ -538,7 +607,9 @@ pub async fn run_tui(engine: Arc<FishVMicEngine>, enable_wivrn: bool) -> Result<
                         }
                     }
                     KeyCode::Down => {
-                        if !cmds.is_empty() {
+                        if !hash_items.is_empty() {
+                            state.hash_selected = (state.hash_selected + 1).min(hash_items.len() - 1);
+                        } else if !cmds.is_empty() {
                             state.slash_selected = (state.slash_selected + 1).min(cmds.len() - 1);
                         } else if let Some(i) = state.hist_idx {
                             if i == 0 {
@@ -551,20 +622,57 @@ pub async fn run_tui(engine: Arc<FishVMicEngine>, enable_wivrn: bool) -> Result<
                         }
                     }
                     KeyCode::Tab => {
-                        if !cmds.is_empty() {
+                        if !hash_items.is_empty() {
+                            state.hash_selected = (state.hash_selected + 1) % hash_items.len();
+                        } else if !cmds.is_empty() {
                             state.slash_selected = (state.slash_selected + 1) % cmds.len();
                         }
                     }
                     KeyCode::BackTab => {
-                        if !cmds.is_empty() {
+                        if !hash_items.is_empty() {
+                            state.hash_selected = (state.hash_selected + hash_items.len() - 1) % hash_items.len();
+                        } else if !cmds.is_empty() {
                             state.slash_selected = (state.slash_selected + cmds.len() - 1) % cmds.len();
                         }
                     }
                     KeyCode::Backspace => {
                         state.input.pop();
                         state.slash_selected = 0;
+                        state.hash_selected = 0;
                     }
                     KeyCode::Enter => {
+                        if state.input.starts_with('#') {
+                            if let Some(item) = hash_items.get(state.hash_selected).or_else(|| hash_items.first()) {
+                                let target = item.target.clone();
+                                let label = if item.is_favorite { "★ 收藏速发" } else { "↺ 最近重播" };
+                                state.logs.push(Line::from(vec![
+                                    Span::styled(
+                                        format!("{label}: "),
+                                        Style::default()
+                                            .fg(if item.is_favorite { Color::Yellow } else { Color::Cyan })
+                                            .add_modifier(Modifier::BOLD),
+                                    ),
+                                    Span::raw(item.text.clone()),
+                                ]));
+                                let eng = Arc::clone(&engine);
+                                tokio::spawn(async move {
+                                    let res = match target {
+                                        HashAudioTarget::Favorite(id) => eng.play_favorite(&id, true).await,
+                                        HashAudioTarget::History(id) => eng.replay_history(id, true).await,
+                                    };
+                                    if let Err(e) = res {
+                                        let _ = eng.events.send(EngineEvent::Toast {
+                                            message: e.to_string(),
+                                            kind: "error".into(),
+                                        });
+                                    }
+                                });
+                            }
+                            state.input.clear();
+                            state.hash_selected = 0;
+                            state.slash_selected = 0;
+                            continue;
+                        }
                         let mut raw = state.input.trim().to_string();
                         if !cmds.is_empty() && !raw.contains(' ') {
                             if let Some((cmd, _)) = cmds.get(state.slash_selected) {
@@ -603,6 +711,7 @@ pub async fn run_tui(engine: Arc<FishVMicEngine>, enable_wivrn: bool) -> Result<
                     KeyCode::Char(c) => {
                         state.input.push(c);
                         state.slash_selected = 0;
+                        state.hash_selected = 0;
                     }
                     _ => {}
                 }
@@ -808,7 +917,15 @@ fn handle_slash(
 
 fn draw_ui(f: &mut Frame, engine: &FishVMicEngine, state: &TuiState) {
     let cmds = state.filtered_commands();
-    let slash_h = if cmds.is_empty() { 0 } else { (cmds.len() as u16 + 2).min(10) };
+    let hash_items = state.filtered_hash_audio(engine);
+    let show_hash = state.input.starts_with('#');
+    let slash_h = if show_hash {
+        (hash_items.len().max(1) as u16 + 2).min(12)
+    } else if cmds.is_empty() {
+        0
+    } else {
+        (cmds.len() as u16 + 2).min(10)
+    };
 
     let chunks = Layout::default()
         .direction(Direction::Vertical)
@@ -868,8 +985,41 @@ fn draw_ui(f: &mut Frame, engine: &FishVMicEngine, state: &TuiState) {
     let visible: Vec<Line> = state.logs.iter().skip(skip).cloned().collect();
     f.render_widget(Paragraph::new(visible).wrap(Wrap { trim: false }), chunks[1]);
 
-    // 3. Inline Codex-style Slash Command Palette
-    if !cmds.is_empty() {
+    // 3. Inline Codex-style `#` Audio Replay / `/` Slash Command Palette
+    if show_hash {
+        let items: Vec<ListItem> = if hash_items.is_empty() {
+            vec![ListItem::new(Line::from(Span::styled(
+                "  没有匹配的可重播音频（先发送台词或收藏历史音频）",
+                Style::default().fg(Color::DarkGray),
+            )))]
+        } else {
+            hash_items
+                .iter()
+                .map(|it| {
+                    let badge = if it.is_favorite { " ★ 收藏 " } else { " ↺ 最近 " };
+                    let badge_color = if it.is_favorite { Color::Yellow } else { Color::Cyan };
+                    ListItem::new(Line::from(vec![
+                        Span::styled(badge, Style::default().fg(badge_color).add_modifier(Modifier::BOLD)),
+                        Span::styled(format!("{} ", it.text), Style::default().fg(Color::White)),
+                        Span::styled(format!("({})", it.meta), Style::default().fg(Color::DarkGray)),
+                    ]))
+                })
+                .collect()
+        };
+        let mut ls = ListState::default();
+        if !hash_items.is_empty() {
+            ls.select(Some(state.hash_selected.min(hash_items.len() - 1)));
+        }
+        let list = List::new(items)
+            .block(
+                Block::default()
+                    .borders(Borders::ALL)
+                    .border_style(Style::default().fg(Color::Rgb(80, 70, 45)))
+                    .title(" # 音频速发（收藏 → 最近 · Tab 切换 · Enter 播放） "),
+            )
+            .highlight_style(Style::default().bg(Color::Rgb(36, 38, 56)).add_modifier(Modifier::BOLD));
+        f.render_stateful_widget(list, chunks[2], &mut ls);
+    } else if !cmds.is_empty() {
         let items: Vec<ListItem> = cmds
             .iter()
             .map(|(c, d)| {
