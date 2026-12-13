@@ -63,6 +63,9 @@ export interface AppConfig {
   web_port: number;
   stage_visual?: string;
   theme?: string;
+  overlay_position?: 'center' | 'bottom' | 'top' | string;
+  overlay_auto_hide?: boolean;
+  overlay_width?: number;
 
   presets: VoicePreset[];
   quick_phrases: string[];

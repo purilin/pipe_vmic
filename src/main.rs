@@ -30,6 +30,12 @@ struct Cli {
 
 #[derive(Subcommand)]
 enum Commands {
+    /// 仅后台运行持久化 PipeWire 虚拟声卡（无 Web UI、无 HTTP 端口、极简模式）
+    Daemon {
+        /// 启动时自动开启 WiVRn VR 路由模式
+        #[arg(long)]
+        wivrn: bool,
+    },
     /// 启动简约全动效 Web UI（自动开启本地端口并在浏览器打开）
     #[command(alias = "gui")]
     Web {
@@ -39,9 +45,30 @@ enum Commands {
         /// 不自动调用浏览器打开页面
         #[arg(long)]
         no_open: bool,
+        /// 仅开放本地 API 与 ?mode=overlay（关闭完整浏览器 Web UI）
+        #[arg(long)]
+        overlay_only: bool,
         /// 启动时自动开启 WiVRn VR 路由模式
         #[arg(long)]
         wivrn: bool,
+    },
+    /// 呼出/切换或后台预热 Wayland wlr-layer-shell 浮层输入框（需安装 pipe-vmic-overlay）
+    Overlay {
+        /// 后台预热常驻（默认隐藏，等待快捷键 0ms 呼出）
+        #[arg(long)]
+        daemon: bool,
+        /// 指定后端本地端口（默认读取配置 web_port）
+        #[arg(short, long)]
+        port: Option<u16>,
+        /// 强制显示浮层
+        #[arg(long)]
+        show: bool,
+        /// 强制隐藏浮层
+        #[arg(long)]
+        hide: bool,
+        /// 退出后台浮层进程
+        #[arg(long)]
+        quit: bool,
     },
     /// 启动 Codex 风格全屏终端 TUI（支持内联 / 命令面板与实时声波）
     Tui {
@@ -122,9 +149,27 @@ async fn main() -> Result<()> {
     let cli = Cli::parse();
 
     match cli.command {
+        Commands::Daemon { wivrn } => {
+            let cfg = load_config();
+            let engine = FishVMicEngine::new(Some(cfg))?;
+            if wivrn {
+                for line in engine.enable_wivrn_mode() {
+                    println!("[WiVRn] {line}");
+                }
+            }
+            println!(
+                "◆ pipe-vmic 纯虚拟声卡守护进程已启动: {} (PipeWire Node ID: #{}, 状态: {})",
+                engine.get_config().node_name,
+                engine.vmic.node_id(),
+                engine.vmic.state()
+            );
+            println!("  未启动 Web UI / HTTP 服务，按 Ctrl+C 退出。");
+            tokio::signal::ctrl_c().await?;
+        }
         Commands::Web {
             port,
             no_open,
+            overlay_only,
             wivrn,
         } => {
             let cfg = load_config();
@@ -135,7 +180,40 @@ async fn main() -> Result<()> {
                     println!("[WiVRn] {line}");
                 }
             }
-            web_server::run_web_server(engine, listen_port, !no_open).await?;
+            web_server::run_web_server(engine, listen_port, !no_open && !overlay_only, overlay_only).await?;
+        }
+        Commands::Overlay {
+            daemon,
+            port,
+            show,
+            hide,
+            quit,
+        } => {
+            let cfg = load_config();
+            let target_port = port.unwrap_or(cfg.web_port);
+            let mut cmd = std::process::Command::new("pipe-vmic-overlay");
+            cmd.arg("--port").arg(target_port.to_string());
+            if daemon {
+                cmd.arg("--daemon");
+            } else if show {
+                cmd.arg("--show");
+            } else if hide {
+                cmd.arg("--hide");
+            } else if quit {
+                cmd.arg("--quit");
+            }
+            match cmd.status() {
+                Ok(st) if st.success() => {}
+                Ok(st) => {
+                    anyhow::bail!("pipe-vmic-overlay 退出异常: {st}");
+                }
+                Err(e) if e.kind() == io::ErrorKind::NotFound => {
+                    anyhow::bail!(
+                        "未找到 pipe-vmic-overlay。请在 Nix 配置中启用 services.pipe-vmic.overlay.enable = true; 或安装 pipe-vmic-overlay 包。"
+                    );
+                }
+                Err(e) => return Err(e.into()),
+            }
         }
         Commands::Tui { wivrn } => {
             let engine = FishVMicEngine::new(None)?;

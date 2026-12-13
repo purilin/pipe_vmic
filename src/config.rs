@@ -117,6 +117,8 @@ fn default_mon_gain() -> f32 { 0.75 }
 fn default_web_port() -> u16 { 17420 }
 fn default_stage_visual() -> String { "resonance".into() }
 fn default_theme() -> String { "obsidian".into() }
+fn default_overlay_position() -> String { "center".into() }
+fn default_overlay_width() -> u32 { 660 }
 
 fn default_presets() -> Vec<VoicePreset> {
     vec![
@@ -241,6 +243,12 @@ pub struct AppConfig {
     pub stage_visual: String,
     #[serde(default = "default_theme")]
     pub theme: String,
+    #[serde(default = "default_overlay_position")]
+    pub overlay_position: String,
+    #[serde(default = "default_true")]
+    pub overlay_auto_hide: bool,
+    #[serde(default = "default_overlay_width")]
+    pub overlay_width: u32,
 
     // Collections
     #[serde(default = "default_presets")]
@@ -309,6 +317,9 @@ impl Default for AppConfig {
             web_port: default_web_port(),
             stage_visual: default_stage_visual(),
             theme: default_theme(),
+            overlay_position: default_overlay_position(),
+            overlay_auto_hide: true,
+            overlay_width: default_overlay_width(),
             presets: default_presets(),
             quick_phrases: default_quick_phrases(),
             ai_api_base: default_ai_api_base(),
@@ -450,6 +461,21 @@ impl AppConfig {
             "monitor_gain" => { self.monitor_gain = v.parse()?; Ok(format!("{:.2}", self.monitor_gain)) }
             "monitor_target" => { self.monitor_target = v.into(); Ok(self.monitor_target.clone()) }
             "web_port" => { self.web_port = v.parse()?; Ok(self.web_port.to_string()) }
+            "overlay_position" => {
+                match v {
+                    "center" | "bottom" | "top" => {
+                        self.overlay_position = v.into();
+                        Ok(self.overlay_position.clone())
+                    }
+                    _ => Err(anyhow!("无效 overlay_position（仅支持 center / bottom / top）: {v}")),
+                }
+            }
+            "overlay_auto_hide" => { self.overlay_auto_hide = parse_bool(v)?; Ok(self.overlay_auto_hide.to_string()) }
+            "overlay_width" => {
+                let w: u32 = v.parse()?;
+                self.overlay_width = w.clamp(480, 960);
+                Ok(self.overlay_width.to_string())
+            }
             _ => Err(anyhow!("未知配置项: {key}")),
         }
     }

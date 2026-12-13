@@ -92,9 +92,20 @@ fn err_resp(e: impl ToString) -> (StatusCode, Json<ApiErr>) {
     )
 }
 
-pub async fn run_web_server(engine: Arc<FishVMicEngine>, port: u16, open_browser: bool) -> Result<()> {
+#[derive(Deserialize)]
+struct IndexQuery {
+    #[serde(default)]
+    mode: String,
+}
+
+pub async fn run_web_server(
+    engine: Arc<FishVMicEngine>,
+    port: u16,
+    open_browser: bool,
+    overlay_only: bool,
+) -> Result<()> {
     let app = Router::new()
-        .route("/", get(serve_index))
+        .route("/", get(move |q: Query<IndexQuery>| serve_index(q, overlay_only)))
         .route("/ws", get(ws_handler))
         .route("/api/config", get(get_config).post(post_config))
         .route("/api/history", get(get_history))
@@ -129,7 +140,11 @@ pub async fn run_web_server(engine: Arc<FishVMicEngine>, port: u16, open_browser
 
     let addr = SocketAddr::from(([127, 0, 0, 1], port));
     let url = format!("http://{addr}");
-    println!("◆ FishAudio PipeWire Virtual Mic Web UI 已启动: {url}");
+    if overlay_only {
+        println!("◆ FishAudio PipeWire Virtual Mic 本地 API（仅 Overlay 模式）已启动: {url}");
+    } else {
+        println!("◆ FishAudio PipeWire Virtual Mic Web UI 已启动: {url}");
+    }
     println!("  虚拟麦克风节点已开启持久化（服务重启不断线），按 Ctrl+C 退出。");
 
     if open_browser {
@@ -145,8 +160,16 @@ pub async fn run_web_server(engine: Arc<FishVMicEngine>, port: u16, open_browser
     Ok(())
 }
 
-async fn serve_index() -> Html<&'static str> {
-    Html(INDEX_HTML)
+async fn serve_index(Query(q): Query<IndexQuery>, overlay_only: bool) -> impl IntoResponse {
+    if overlay_only && q.mode != "overlay" {
+        return (
+            StatusCode::FORBIDDEN,
+            Html(
+                "<!doctype html><html><body style='background:#09090b;color:#e4e4e7;font-family:sans-serif;padding:32px'>                 <h3>pipe-vmic Web UI 未启用</h3>                 <p>当前服务以 <code>--overlay-only</code> 模式运行，仅提供本地 API 与 Wayland Overlay。</p>                 <p>如需完整 Web UI，请在 Nix 中设置 <code>services.pipe-vmic.webUi.enable = true;</code> 或手动运行 <code>pipe-vmic web</code>。</p>                 </body></html>",
+            ),
+        );
+    }
+    (StatusCode::OK, Html(INDEX_HTML))
 }
 
 async fn ws_handler(ws: WebSocketUpgrade, State(engine): State<Arc<FishVMicEngine>>) -> impl IntoResponse {

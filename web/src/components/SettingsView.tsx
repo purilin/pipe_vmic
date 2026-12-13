@@ -15,7 +15,10 @@ import {
   Cpu,
   RotateCcw,
   Sliders,
+  Layers,
+  Copy,
 } from 'lucide-react';
+import { toast } from 'sonner';
 import {
   APP_THEMES,
   ASR_MODELS,
@@ -34,7 +37,7 @@ interface SettingsViewProps {
   onSaveConfig: (next: AppConfig) => Promise<void>;
 }
 
-type SettingsTab = 'fish' | 'ai' | 'asr' | 'visual' | 'system';
+type SettingsTab = 'fish' | 'ai' | 'asr' | 'visual' | 'overlay' | 'system';
 
 const NAV_ITEMS: { id: SettingsTab; label: string; desc: string; icon: React.ReactNode }[] = [
   {
@@ -60,6 +63,12 @@ const NAV_ITEMS: { id: SettingsTab; label: string; desc: string; icon: React.Rea
     label: '主题与视觉',
     desc: '配色主题与 60fps 舞台动效',
     icon: <Sparkles className="h-4 w-4" />,
+  },
+  {
+    id: 'overlay',
+    label: 'Overlay 浮层',
+    desc: 'Wayland 快捷键浮层位置与行为',
+    icon: <Layers className="h-4 w-4" />,
   },
   {
     id: 'system',
@@ -749,6 +758,115 @@ export function SettingsView({ config, configPath, onSaveConfig }: SettingsViewP
                 })}
               </div>
             </SectionCard>
+            </>
+          )}
+
+          {section === 'overlay' && (
+            <>
+              <SectionCard
+                title="Wayland Overlay 浮层行为"
+                subtitle="基于 wlr-layer-shell，可在 Hyprland / Niri / Sway 全屏游戏上层 0ms 呼出"
+              >
+                <div className="space-y-5">
+                  <div className="flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between">
+                    <div>
+                      <div className="text-xs font-medium text-zinc-200">浮层弹出位置</div>
+                      <div className="text-[11px] text-zinc-500">
+                        默认屏幕正中（Spotlight 风格），可按习惯调整到顶部或底部
+                      </div>
+                    </div>
+                    <SegmentedControl
+                      id="overlay-position"
+                      value={draft.overlay_position || 'center'}
+                      onChange={(v) => setField('overlay_position', v)}
+                      options={[
+                        { value: 'center', label: '居中' },
+                        { value: 'top', label: '顶部' },
+                        { value: 'bottom', label: '底部' },
+                      ]}
+                    />
+                  </div>
+
+                  <div className="flex items-center justify-between gap-4 border-t border-white/[0.06] pt-4">
+                    <div>
+                      <div className="text-xs font-medium text-zinc-200">发送后自动收起</div>
+                      <div className="text-[11px] text-zinc-500">
+                        按 Enter 发送或点击收藏速发后立即隐藏浮层，焦点自动还给游戏（浮层右上角可随时临时钉住）
+                      </div>
+                    </div>
+                    <SpringSwitch
+                      checked={draft.overlay_auto_hide ?? true}
+                      onChange={(v) => setField('overlay_auto_hide', v)}
+                    />
+                  </div>
+
+                  <div className="border-t border-white/[0.06] pt-4">
+                    <SliderRow
+                      label="浮层宽度"
+                      value={draft.overlay_width ?? 660}
+                      min={520}
+                      max={860}
+                      step={20}
+                      format={(v) => `${v} px`}
+                      onChange={(v) => setField('overlay_width', v)}
+                    />
+                  </div>
+                </div>
+              </SectionCard>
+
+              <SectionCard
+                title="合成器快捷键与 Nix 配置示例"
+                subtitle="点击右侧按钮一键复制"
+              >
+                <div className="space-y-3">
+                  {[
+                    {
+                      title: 'NixOS / Home Manager（模块化按需启用）',
+                      code: `services.pipe-vmic = {
+  enable = true;          # 核心：CLI + 后台持久化虚拟声卡
+  webUi.enable = true;    # 按需开启浏览器 Web UI
+  overlay.enable = true;  # 按需开启 Wayland Overlay 预热服务
+};`,
+                    },
+                    {
+                      title: 'Hyprland 快捷键绑定',
+                      code: 'bind = SUPER, V, exec, pipe-vmic overlay',
+                    },
+                    {
+                      title: 'Niri 快捷键绑定',
+                      code: 'Mod+V { spawn "pipe-vmic" "overlay"; }',
+                    },
+                    {
+                      title: 'Sway 快捷键绑定',
+                      code: 'bindsym $mod+v exec pipe-vmic overlay',
+                    },
+                  ].map((snip) => (
+                    <div
+                      key={snip.title}
+                      className="rounded-xl border border-white/[0.07] bg-zinc-950/70 p-3"
+                    >
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="text-[11px] font-medium text-zinc-300">{snip.title}</span>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            navigator.clipboard?.writeText(snip.code).then(() => {
+                              toast.success(`已复制：${snip.title}`);
+                            });
+                          }}
+                          className="inline-flex items-center gap-1 rounded-md border border-white/10 bg-white/[0.04] px-2 py-0.5 text-[10px] text-zinc-300 hover:bg-white/[0.1]"
+                        >
+                          <Copy className="h-3 w-3" />
+                          复制
+                        </button>
+                      </div>
+                      <pre className="mt-2 overflow-x-auto font-mono text-[11px] leading-relaxed text-emerald-300/90">
+                        {snip.code}
+                      </pre>
+                    </div>
+                  ))}
+                </div>
+              </SectionCard>
             </>
           )}
 

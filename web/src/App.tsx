@@ -21,6 +21,7 @@ import { VoicesView } from './components/VoicesView';
 import { MixerView } from './components/MixerView';
 import { VrRoutingView } from './components/VrRoutingView';
 import { SettingsView } from './components/SettingsView';
+import { OverlayView } from './components/OverlayView';
 
 type TabKey = 'speak' | 'voices' | 'mixer' | 'vr' | 'settings';
 
@@ -33,6 +34,9 @@ const NAV_ITEMS: { key: TabKey; label: string; icon: React.ComponentType<{ class
 ];
 
 export default function App() {
+  const isOverlayMode =
+    typeof window !== 'undefined' &&
+    new URLSearchParams(window.location.search).get('mode') === 'overlay';
   const [tab, setTab] = useState<TabKey>('speak');
   const [config, setConfig] = useState<AppConfig | null>(null);
   const [configPath, setConfigPath] = useState('');
@@ -82,6 +86,13 @@ export default function App() {
     const theme = config?.theme || 'obsidian';
     document.documentElement.setAttribute('data-theme', theme);
   }, [config?.theme]);
+
+  useEffect(() => {
+    if (isOverlayMode) {
+      document.documentElement.classList.add('overlay-mode');
+      return () => document.documentElement.classList.remove('overlay-mode');
+    }
+  }, [isOverlayMode]);
 
   useEffect(() => {
     loadInitial();
@@ -200,6 +211,24 @@ export default function App() {
       toast.error(e instanceof Error ? e.message : String(e));
     }
   };
+
+  if (isOverlayMode) {
+    return (
+      <div className="h-screen w-screen bg-transparent">
+        <Toaster theme="dark" position="top-center" richColors />
+        {config && (
+          <OverlayView
+            config={config}
+            telemetry={telemetry}
+            favorites={favorites}
+            onSaveConfig={handleSaveConfig}
+            onRefresh={loadInitial}
+            onToggleMute={toggleMute}
+          />
+        )}
+      </div>
+    );
+  }
 
   return (
     <div className="studio-grid-bg flex min-h-screen flex-col text-zinc-100">

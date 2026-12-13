@@ -176,3 +176,12 @@ input[type='range'].studio-range::-webkit-slider-thumb:hover {
 .composer-confirm-flash {
   animation: confirmRingFlash 0.55s cubic-bezier(0.22, 1, 0.36, 1);
 }
+
+/* Transparent Wayland Layer-Shell Overlay Mode */
+html.overlay-mode,
+html.overlay-mode body,
+html.overlay-mode #root {
+  background: transparent !important;
+  background-color: transparent !important;
+  overflow: hidden;
+}
