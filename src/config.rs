@@ -119,6 +119,7 @@ fn default_stage_visual() -> String { "resonance".into() }
 fn default_theme() -> String { "obsidian".into() }
 fn default_overlay_position() -> String { "center".into() }
 fn default_overlay_width() -> u32 { 660 }
+fn default_overlay_opacity() -> u8 { 94 }
 
 fn default_presets() -> Vec<VoicePreset> {
     vec![
@@ -249,6 +250,8 @@ pub struct AppConfig {
     pub overlay_auto_hide: bool,
     #[serde(default = "default_overlay_width")]
     pub overlay_width: u32,
+    #[serde(default = "default_overlay_opacity")]
+    pub overlay_opacity: u8,
 
     // Collections
     #[serde(default = "default_presets")]
@@ -320,6 +323,7 @@ impl Default for AppConfig {
             overlay_position: default_overlay_position(),
             overlay_auto_hide: true,
             overlay_width: default_overlay_width(),
+            overlay_opacity: default_overlay_opacity(),
             presets: default_presets(),
             quick_phrases: default_quick_phrases(),
             ai_api_base: default_ai_api_base(),
@@ -475,6 +479,11 @@ impl AppConfig {
                 let w: u32 = v.parse()?;
                 self.overlay_width = w.clamp(480, 960);
                 Ok(self.overlay_width.to_string())
+            }
+            "overlay_opacity" => {
+                let o: u8 = v.parse()?;
+                self.overlay_opacity = o.clamp(55, 100);
+                Ok(self.overlay_opacity.to_string())
             }
             _ => Err(anyhow!("未知配置项: {key}")),
         }

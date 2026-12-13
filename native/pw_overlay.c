@@ -58,12 +58,36 @@ static gboolean send_ipc_command(const char *sock_path, const char *cmd) {
     return TRUE;
 }
 
+static gboolean deferred_redraw_and_focus(gpointer user_data) {
+    OverlayApp *app = (OverlayApp *)user_data;
+    if (app->window && gtk_widget_get_visible(GTK_WIDGET(app->window))) {
+        gtk_widget_queue_draw(GTK_WIDGET(app->window));
+        if (app->webview) {
+            gtk_widget_queue_draw(GTK_WIDGET(app->webview));
+            gtk_widget_grab_focus(GTK_WIDGET(app->webview));
+            webkit_web_view_evaluate_javascript(
+                app->webview,
+                "window.__pipeVmicOverlayShow && window.__pipeVmicOverlayShow();",
+                -1,
+                NULL,
+                NULL,
+                NULL,
+                NULL,
+                NULL
+            );
+        }
+    }
+    return G_SOURCE_REMOVE;
+}
+
 static void show_overlay(OverlayApp *app) {
     if (!app->window) return;
     gtk_layer_set_keyboard_mode(app->window, GTK_LAYER_SHELL_KEYBOARD_MODE_EXCLUSIVE);
     gtk_widget_set_visible(GTK_WIDGET(app->window), TRUE);
     gtk_window_present(app->window);
+    gtk_widget_queue_draw(GTK_WIDGET(app->window));
     if (app->webview) {
+        gtk_widget_queue_draw(GTK_WIDGET(app->webview));
         gtk_widget_grab_focus(GTK_WIDGET(app->webview));
         webkit_web_view_evaluate_javascript(
             app->webview,
@@ -76,6 +100,8 @@ static void show_overlay(OverlayApp *app) {
             NULL
         );
     }
+    /* Schedule a second redraw+focus after the Wayland frame is mapped to prevent stale blank tiles */
+    g_timeout_add(40, deferred_redraw_and_focus, app);
 }
 
 static void hide_overlay(OverlayApp *app) {

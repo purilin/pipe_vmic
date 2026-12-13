@@ -66,6 +66,7 @@ export interface AppConfig {
   overlay_position?: 'center' | 'bottom' | 'top' | string;
   overlay_auto_hide?: boolean;
   overlay_width?: number;
+  overlay_opacity?: number;
 
   presets: VoicePreset[];
   quick_phrases: string[];

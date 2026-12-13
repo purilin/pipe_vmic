@@ -1,13 +1,13 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { motion, AnimatePresence } from 'framer-motion';
 import {
   Check,
+  ChevronDown,
   Mic,
   Pin,
   PinOff,
-  Radio,
   RefreshCw,
   Send,
+  SlidersHorizontal,
   Sparkles,
   Square,
   Star,
@@ -24,7 +24,7 @@ import {
   type FavoriteClip,
   type TelemetryState,
 } from '../types';
-import { cn, SPRING_SNAPPY } from './ui';
+import { cn } from './ui';
 
 interface OverlayViewProps {
   config: AppConfig;
@@ -52,7 +52,7 @@ function hideNativeOverlay() {
   try {
     window.webkit?.messageHandlers?.overlay?.postMessage('hide');
   } catch {
-    // Fallback when previewed in a regular browser tab
+    // Fallback when previewed in a normal browser tab
   }
 }
 
@@ -79,15 +79,19 @@ function expandInlinePhonemes(raw: string): string {
   );
 }
 
-function createChipElement(token: string, kind: 'emotion' | 'phoneme', label: string): HTMLSpanElement {
+function createChipElement(
+  token: string,
+  kind: 'emotion' | 'phoneme',
+  label: string
+): HTMLSpanElement {
   const span = document.createElement('span');
   span.contentEditable = 'false';
   span.dataset.token = token;
   span.dataset.kind = kind;
   span.className =
     kind === 'emotion'
-      ? 'mx-0.5 inline-flex select-none items-center gap-1 rounded-md border border-emerald-400/35 bg-emerald-400/15 px-1.5 py-0.5 align-baseline text-[12px] font-medium text-emerald-200'
-      : 'mx-0.5 inline-flex select-none items-center gap-1 rounded-md border border-amber-400/35 bg-amber-400/15 px-1.5 py-0.5 align-baseline font-mono text-[11px] font-medium text-amber-200';
+      ? 'mx-0.5 inline-flex select-none items-center rounded-md border border-emerald-400/35 bg-emerald-400/15 px-1.5 py-0.5 align-baseline text-[12px] font-medium text-emerald-200'
+      : 'mx-0.5 inline-flex select-none items-center rounded-md border border-amber-400/35 bg-amber-400/15 px-1.5 py-0.5 align-baseline font-mono text-[11px] font-medium text-amber-200';
   span.textContent = label;
   return span;
 }
@@ -154,6 +158,8 @@ function renderComposerFromText(root: HTMLElement, text: string) {
   }
 }
 
+type OpenMenu = 'none' | 'voice' | 'style';
+
 export function OverlayView({
   config,
   telemetry,
@@ -166,23 +172,36 @@ export function OverlayView({
   const isComposingRef = useRef(false);
   const [hasText, setHasText] = useState(false);
   const [sending, setSending] = useState(false);
+  const [, setWakeTick] = useState(0);
 
-  // Pin state: default initialized from !overlay_auto_hide
+  // Pin state initialized from !overlay_auto_hide
   const [pinned, setPinned] = useState(!(config.overlay_auto_hide ?? true));
   const [showFavorites, setShowFavorites] = useState(false);
+  const [showLayoutSettings, setShowLayoutSettings] = useState(false);
+  const [localWidth, setLocalWidth] = useState(config.overlay_width || 660);
+  const [localOpacity, setLocalOpacity] = useState(config.overlay_opacity ?? 94);
+  const [openMenu, setOpenMenu] = useState<OpenMenu>('none');
 
   // AI Director preview flow (Ctrl+A generate / Ctrl+Y accept)
   const [aiGenerating, setAiGenerating] = useState(false);
   const [aiPreview, setAiPreview] = useState<{ text: string; styleName: string } | null>(null);
   const [confirmFlashSeq, setConfirmFlashSeq] = useState(0);
 
-  // Slash completion
+  // Slash emotion completion
   const [slashQuery, setSlashQuery] = useState<string | null>(null);
   const [slashIndex, setSlashIndex] = useState(0);
 
   useEffect(() => {
     setPinned(!(config.overlay_auto_hide ?? true));
   }, [config.overlay_auto_hide]);
+
+  useEffect(() => {
+    setLocalWidth(config.overlay_width || 660);
+  }, [config.overlay_width]);
+
+  useEffect(() => {
+    setLocalOpacity(config.overlay_opacity ?? 94);
+  }, [config.overlay_opacity]);
 
   const focusEditor = useCallback(() => {
     const el = editorRef.current;
@@ -198,12 +217,18 @@ export function OverlayView({
     }
   }, []);
 
-  // Register native IPC wake hook
+  // Force repaint & focus whenever the native layer-shell window is shown via IPC
   useEffect(() => {
     focusEditor();
     window.__pipeVmicOverlayShow = () => {
+      setOpenMenu('none');
+      setWakeTick((n) => n + 1);
+      // Force WebKitGTK software compositor to repaint the full card immediately
+      void document.documentElement.offsetHeight;
       onRefresh().catch(() => {});
-      requestAnimationFrame(() => focusEditor());
+      requestAnimationFrame(() => {
+        focusEditor();
+      });
     };
     return () => {
       delete window.__pipeVmicOverlayShow;
@@ -298,6 +323,7 @@ export function OverlayView({
       setHasText(false);
       setAiPreview(null);
       setSlashQuery(null);
+      setOpenMenu('none');
       if (!pinned) {
         hideNativeOverlay();
       } else {
@@ -313,6 +339,7 @@ export function OverlayView({
   const handleAiGenerate = useCallback(async () => {
     if (aiGenerating) return;
     const raw = serializeComposer(editorRef.current).trim();
+    setOpenMenu('none');
     setAiGenerating(true);
     try {
       const res = await api.aiGenerate({
@@ -356,10 +383,16 @@ export function OverlayView({
 
       if (e.key === 'Escape') {
         e.preventDefault();
-        if (slashQuery !== null) {
+        if (openMenu !== 'none') {
+          setOpenMenu('none');
+          focusEditor();
+        } else if (slashQuery !== null) {
           setSlashQuery(null);
         } else if (aiPreview) {
           setAiPreview(null);
+        } else if (showLayoutSettings) {
+          setShowLayoutSettings(false);
+          focusEditor();
         } else if (showFavorites) {
           setShowFavorites(false);
           focusEditor();
@@ -385,7 +418,16 @@ export function OverlayView({
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [slashQuery, aiPreview, showFavorites, handleAiGenerate, handleAcceptAiPreview, focusEditor]);
+  }, [
+    openMenu,
+    slashQuery,
+    aiPreview,
+    showLayoutSettings,
+    showFavorites,
+    handleAiGenerate,
+    handleAcceptAiPreview,
+    focusEditor,
+  ]);
 
   const pos = config.overlay_position || 'center';
   const alignClass =
@@ -395,8 +437,20 @@ export function OverlayView({
       ? 'items-end pb-16'
       : 'items-center';
 
-  const cardWidth = Math.min(Math.max(config.overlay_width || 660, 480), 960);
+  const cardWidth = Math.min(Math.max(localWidth, 500), 920);
+  const bgOpacity = Math.min(Math.max(localOpacity, 55), 100);
   const aiStyles = config.ai_styles || [];
+  const activeStyle =
+    aiStyles.find((s) => s.id === (config.ai_active_style_id || 'cute')) || aiStyles[0];
+
+  // Solid-translucent studio surface (NO backdrop-blur so WebKitGTK never drops the background!)
+  const surfaceStyle: React.CSSProperties = {
+    backgroundColor: `rgba(13, 13, 18, ${(bgOpacity / 100).toFixed(2)})`,
+    backgroundImage:
+      'radial-gradient(ellipse 85% 65% at 50% 0%, rgba(var(--app-accent-rgb), 0.13), transparent 70%)',
+    boxShadow:
+      '0 26px 72px rgba(0, 0, 0, 0.78), 0 0 0 1px rgba(255, 255, 255, 0.12), inset 0 1px 0 rgba(255, 255, 255, 0.09)',
+  };
 
   return (
     <div
@@ -406,184 +460,573 @@ export function OverlayView({
       )}
       onMouseDown={(e) => {
         if (e.target === e.currentTarget) {
+          setOpenMenu('none');
           hideNativeOverlay();
         }
       }}
     >
-      <motion.div
-        initial={{ opacity: 0, scale: 0.96, y: pos === 'top' ? -12 : 12 }}
-        animate={{ opacity: 1, scale: 1, y: 0 }}
-        transition={SPRING_SNAPPY}
+      <div
         style={{ width: '100%', maxWidth: `${cardWidth}px` }}
-        className="relative flex flex-col gap-2"
+        className="relative flex flex-col gap-2.5"
+        onMouseDown={() => {
+          if (openMenu !== 'none') setOpenMenu('none');
+        }}
       >
-        {/* Floating AI Preview Card (above Spotlight card) */}
-        <AnimatePresence>
-          {(aiGenerating || aiPreview) && (
-            <motion.div
-              initial={{ opacity: 0, y: 10, scale: 0.98 }}
-              animate={{ opacity: 1, y: 0, scale: 1 }}
-              exit={{ opacity: 0, y: 8, scale: 0.98 }}
-              transition={SPRING_SNAPPY}
-              className="rounded-2xl border border-violet-400/30 bg-zinc-950/92 p-3 shadow-[0_18px_50px_rgba(0,0,0,0.65)] backdrop-blur-2xl"
-            >
-              {aiGenerating ? (
-                <div className="flex items-center gap-2.5 text-xs text-violet-200">
-                  <Sparkles className="h-3.5 w-3.5 animate-spin text-violet-400" />
-                  <span>AI 台词导演正在构思...</span>
-                  <div className="ml-auto h-1.5 w-24 overflow-hidden rounded-full bg-white/10">
-                    <div className="ai-shimmer-bar h-full w-full" />
+        {/* Floating AI Director Preview Card (above Spotlight shell) */}
+        {(aiGenerating || aiPreview) && (
+          <div
+            style={{
+              backgroundColor: 'rgba(17, 15, 26, 0.96)',
+              boxShadow:
+                '0 18px 48px rgba(0, 0, 0, 0.72), 0 0 0 1px rgba(167, 139, 250, 0.34), inset 0 1px 0 rgba(255, 255, 255, 0.08)',
+            }}
+            className="rounded-2xl px-4 py-3"
+          >
+            {aiGenerating ? (
+              <div className="flex items-center gap-2.5 text-xs text-violet-200">
+                <Sparkles className="h-3.5 w-3.5 animate-spin text-violet-400" />
+                <span>AI 台词导演正在构思...</span>
+                <div className="ml-auto h-1.5 w-28 overflow-hidden rounded-full bg-white/10">
+                  <div className="ai-shimmer-bar h-full w-full" />
+                </div>
+              </div>
+            ) : (
+              aiPreview && (
+                <div className="flex flex-col gap-2">
+                  <div className="flex items-center justify-between gap-2 text-[11px]">
+                    <span className="inline-flex items-center gap-1.5 font-medium text-violet-300">
+                      <Wand2 className="h-3 w-3" />
+                      {aiPreview.styleName}
+                    </span>
+                    <div className="flex items-center gap-1.5">
+                      <button
+                        type="button"
+                        onClick={handleAiGenerate}
+                        className="inline-flex items-center gap-1 rounded-lg border border-white/10 bg-white/[0.05] px-2 py-0.5 text-[11px] text-zinc-200 outline-none hover:bg-white/[0.12]"
+                      >
+                        <RefreshCw className="h-3 w-3" />
+                        <span>换一句</span>
+                        <kbd className="font-mono text-[10px] text-zinc-400">^A</kbd>
+                      </button>
+                      <button
+                        type="button"
+                        onClick={handleAcceptAiPreview}
+                        className="inline-flex items-center gap-1 rounded-lg bg-emerald-400/20 px-2.5 py-0.5 text-[11px] font-medium text-emerald-200 ring-1 ring-emerald-400/40 outline-none hover:bg-emerald-400/30"
+                      >
+                        <Check className="h-3 w-3" />
+                        <span>采用</span>
+                        <kbd className="font-mono text-[10px] text-emerald-300/80">^Y</kbd>
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setAiPreview(null)}
+                        className="rounded-lg p-1 text-zinc-400 outline-none hover:bg-white/10 hover:text-zinc-100"
+                      >
+                        <X className="h-3.5 w-3.5" />
+                      </button>
+                    </div>
+                  </div>
+                  <div className="select-text text-[14px] leading-relaxed text-zinc-100">
+                    {aiPreview.text}
                   </div>
                 </div>
-              ) : (
-                aiPreview && (
-                  <div className="flex flex-col gap-2">
-                    <div className="flex items-center justify-between gap-2 text-[11px] text-zinc-400">
-                      <span className="inline-flex items-center gap-1.5 font-medium text-violet-300">
-                        <Wand2 className="h-3 w-3" />
-                        {aiPreview.styleName}
-                      </span>
-                      <div className="flex items-center gap-1.5">
-                        <button
-                          type="button"
-                          onClick={handleAiGenerate}
-                          className="inline-flex items-center gap-1 rounded-md border border-white/10 bg-white/[0.04] px-2 py-0.5 text-[11px] text-zinc-300 hover:bg-white/[0.1]"
-                        >
-                          <RefreshCw className="h-3 w-3" />
-                          换一句 (Ctrl+A)
-                        </button>
-                        <button
-                          type="button"
-                          onClick={handleAcceptAiPreview}
-                          className="inline-flex items-center gap-1 rounded-md bg-emerald-400/20 px-2 py-0.5 text-[11px] font-medium text-emerald-200 ring-1 ring-emerald-400/40 hover:bg-emerald-400/30"
-                        >
-                          <Check className="h-3 w-3" />
-                          采用 (Ctrl+Y)
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => setAiPreview(null)}
-                          className="rounded-md p-0.5 text-zinc-500 hover:bg-white/10 hover:text-zinc-200"
-                        >
-                          <X className="h-3.5 w-3.5" />
-                        </button>
-                      </div>
-                    </div>
-                    <div className="select-text text-sm leading-relaxed text-zinc-100">
-                      {aiPreview.text}
-                    </div>
-                  </div>
-                )
-              )}
-            </motion.div>
-          )}
-        </AnimatePresence>
+              )
+            )}
+          </div>
+        )}
 
         {/* Floating Slash Emotion Picker */}
-        <AnimatePresence>
-          {slashQuery !== null && slashCandidates.length > 0 && (
-            <motion.div
-              initial={{ opacity: 0, y: 6 }}
-              animate={{ opacity: 1, y: 0 }}
-              exit={{ opacity: 0, y: 4 }}
-              className="rounded-xl border border-white/12 bg-zinc-950/95 p-1.5 shadow-2xl backdrop-blur-2xl"
-            >
-              <div className="grid grid-cols-2 gap-1 sm:grid-cols-4">
-                {slashCandidates.map((item, idx) => (
-                  <button
-                    key={item.tag}
-                    type="button"
-                    onMouseDown={(e) => {
-                      e.preventDefault();
-                      insertSlashEmotion(item.tag, item.label);
-                    }}
-                    className={cn(
-                      'flex items-center justify-between rounded-lg px-2 py-1.5 text-left text-xs transition-colors',
-                      idx === slashIndex
-                        ? 'bg-emerald-400/20 text-emerald-200 ring-1 ring-emerald-400/40'
-                        : 'text-zinc-300 hover:bg-white/[0.06]'
-                    )}
-                  >
-                    <span className="truncate font-medium">{item.label}</span>
-                    <span className="ml-1 truncate font-mono text-[10px] text-zinc-500">
-                      {item.tag}
-                    </span>
-                  </button>
-                ))}
-              </div>
-            </motion.div>
-          )}
-        </AnimatePresence>
+        {slashQuery !== null && slashCandidates.length > 0 && (
+          <div
+            style={{
+              backgroundColor: 'rgba(14, 14, 20, 0.97)',
+              boxShadow: '0 16px 40px rgba(0, 0, 0, 0.72), 0 0 0 1px rgba(255, 255, 255, 0.12)',
+            }}
+            className="rounded-xl p-1.5"
+          >
+            <div className="grid grid-cols-2 gap-1 sm:grid-cols-4">
+              {slashCandidates.map((item, idx) => (
+                <button
+                  key={item.tag}
+                  type="button"
+                  onMouseDown={(e) => {
+                    e.preventDefault();
+                    insertSlashEmotion(item.tag, item.label);
+                  }}
+                  className={cn(
+                    'flex items-center justify-between rounded-lg px-2.5 py-1.5 text-left text-xs outline-none transition-colors',
+                    idx === slashIndex
+                      ? 'bg-emerald-400/20 text-emerald-200 ring-1 ring-emerald-400/40'
+                      : 'text-zinc-300 hover:bg-white/[0.07]'
+                  )}
+                >
+                  <span className="truncate font-medium">{item.label}</span>
+                  <span className="ml-1 truncate font-mono text-[10px] text-zinc-500">
+                    {item.tag}
+                  </span>
+                </button>
+              ))}
+            </div>
+          </div>
+        )}
 
-        {/* Main Glassmorphic Spotlight Card */}
-        <div className="relative overflow-hidden rounded-2xl border border-white/[0.12] bg-zinc-950/88 shadow-[0_24px_80px_rgba(0,0,0,0.75)] backdrop-blur-2xl">
+        {/* Unified Studio Spotlight Shell */}
+        <div
+          style={surfaceStyle}
+          className="relative rounded-[20px]"
+        >
           {/* Non-remounting confirm flash ring */}
           {confirmFlashSeq > 0 && (
             <div
               key={confirmFlashSeq}
-              className="composer-confirm-flash pointer-events-none absolute inset-0 z-20 rounded-2xl"
+              className="composer-confirm-flash pointer-events-none absolute inset-0 z-20 rounded-[20px]"
             />
           )}
 
-          {/* Top Compact Header Bar */}
-          <div className="flex items-center justify-between gap-2 border-b border-white/[0.07] px-3.5 py-2">
-            <div className="flex min-w-0 items-center gap-2">
+          {/* Zone 1: Hero Input Row (Spotlight-first) */}
+          <div className="flex items-start gap-3 px-4 pt-3.5 pb-3">
+            {/* Live status dot */}
+            <div className="mt-2 flex shrink-0 items-center">
               <span
                 className={cn(
-                  'h-2 w-2 shrink-0 rounded-full',
-                  telemetry.connected ? 'bg-emerald-400 shadow-[0_0_8px_rgba(52,211,153,0.7)]' : 'bg-zinc-600'
+                  'h-2.5 w-2.5 rounded-full transition-colors',
+                  telemetry.ptt
+                    ? 'bg-red-400 shadow-[0_0_10px_rgba(248,113,113,0.85)]'
+                    : telemetry.muted
+                    ? 'bg-zinc-600'
+                    : telemetry.connected
+                    ? 'bg-emerald-400 shadow-[0_0_10px_rgba(52,211,153,0.75)]'
+                    : 'bg-amber-400'
                 )}
+                title={
+                  telemetry.ptt
+                    ? 'PTT 录音中'
+                    : telemetry.muted
+                    ? '虚拟麦已静音'
+                    : telemetry.connected
+                    ? 'PipeWire 虚拟麦已连接'
+                    : '连接中...'
+                }
               />
-              <Radio className="h-3.5 w-3.5 shrink-0 text-zinc-400" />
-              {config.presets.length > 0 ? (
-                <select
-                  value={config.reference_name}
-                  onChange={(e) => {
-                    const p = config.presets.find((x) => x.name === e.target.value);
-                    if (!p) return;
-                    onSaveConfig(
-                      {
-                        ...config,
-                        reference_id: p.reference_id,
-                        reference_name: p.name,
-                        tts_model: p.model,
-                        speed: p.speed,
-                        volume: p.volume,
-                        temperature: p.temperature,
-                        top_p: p.top_p,
-                        latency: p.latency,
-                        language: p.language,
-                      },
-                      true
-                    );
-                  }}
-                  className="max-w-[190px] truncate rounded-md border border-white/[0.08] bg-white/[0.04] px-2 py-0.5 text-xs text-zinc-200 outline-none hover:bg-white/[0.08]"
-                >
-                  {!config.presets.some((p) => p.name === config.reference_name) && (
-                    <option value={config.reference_name}>{config.reference_name || '默认音色'}</option>
-                  )}
-                  {config.presets.map((p) => (
-                    <option key={p.name} value={p.name}>
-                      {p.name}
-                    </option>
-                  ))}
-                </select>
-              ) : (
-                <span className="truncate text-xs font-medium text-zinc-300">
-                  {config.reference_name || '默认音色'}
-                </span>
-              )}
             </div>
 
-            <div className="flex items-center gap-1">
+            {/* ContentEditable Composer */}
+            <div className="relative min-w-0 flex-1">
+              {!hasText && (
+                <div className="pointer-events-none absolute inset-x-0 top-0.5 truncate text-[15px] text-zinc-500">
+                  输入台词直接发送…  <span className="text-zinc-600">/ 情绪 · ^A AI 润色</span>
+                </div>
+              )}
+              <div
+                ref={editorRef}
+                contentEditable
+                suppressContentEditableWarning
+                spellCheck={false}
+                onCompositionStart={() => {
+                  isComposingRef.current = true;
+                }}
+                onCompositionEnd={() => {
+                  isComposingRef.current = false;
+                  syncHasText();
+                  checkSlashTrigger();
+                }}
+                onBeforeInput={(e) => {
+                  const ie = e.nativeEvent as InputEvent;
+                  if (
+                    ie.inputType === 'insertParagraph' &&
+                    !isComposingRef.current &&
+                    !ie.isComposing
+                  ) {
+                    e.preventDefault();
+                  }
+                }}
+                onInput={() => {
+                  syncHasText();
+                  if (!isComposingRef.current) {
+                    checkSlashTrigger();
+                  }
+                }}
+                onKeyDown={(e) => {
+                  if (isComposingRef.current || e.nativeEvent.isComposing || e.keyCode === 229) {
+                    return;
+                  }
+                  if (slashQuery !== null && slashCandidates.length > 0) {
+                    if (e.key === 'ArrowRight' || e.key === 'ArrowDown') {
+                      e.preventDefault();
+                      setSlashIndex((i) => (i + 1) % slashCandidates.length);
+                      return;
+                    }
+                    if (e.key === 'ArrowLeft' || e.key === 'ArrowUp') {
+                      e.preventDefault();
+                      setSlashIndex(
+                        (i) => (i - 1 + slashCandidates.length) % slashCandidates.length
+                      );
+                      return;
+                    }
+                    if (e.key === 'Enter' || e.key === 'Tab') {
+                      e.preventDefault();
+                      const picked = slashCandidates[slashIndex];
+                      if (picked) insertSlashEmotion(picked.tag, picked.label);
+                      return;
+                    }
+                  }
+                  if (e.key === 'Enter' && !e.shiftKey) {
+                    e.preventDefault();
+                    handleSend();
+                  }
+                }}
+                className="min-h-[30px] max-h-[132px] select-text overflow-y-auto whitespace-pre-wrap break-words text-[15px] leading-relaxed text-zinc-100 outline-none"
+              />
+            </div>
+
+            {/* Inline Primary Send + Close */}
+            <div className="flex shrink-0 items-center gap-1.5 pt-0.5">
               <button
                 type="button"
-                onClick={() => setShowFavorites((v) => !v)}
+                onClick={handleSend}
+                disabled={!hasText || sending}
                 className={cn(
-                  'inline-flex items-center gap-1 rounded-lg border px-2 py-1 text-[11px] font-medium transition-colors',
+                  'inline-flex h-7 items-center gap-1.5 rounded-lg px-3 text-xs font-semibold outline-none transition-all',
+                  hasText && !sending
+                    ? 'bg-zinc-100 text-zinc-950 shadow-sm hover:bg-white'
+                    : 'bg-white/[0.06] text-zinc-500 cursor-not-allowed'
+                )}
+              >
+                <Send className="h-3 w-3" />
+                <span>发送</span>
+              </button>
+              <button
+                type="button"
+                onClick={hideNativeOverlay}
+                className="inline-flex h-7 w-7 items-center justify-center rounded-lg text-zinc-500 outline-none transition-colors hover:bg-white/[0.08] hover:text-zinc-200"
+                title="隐藏浮层 (Esc)"
+              >
+                <X className="h-3.5 w-3.5" />
+              </button>
+            </div>
+          </div>
+
+          {/* Zone 2: Collapsible Favorites Quick-Play Strip */}
+          {showFavorites && (
+            <div className="border-t border-white/[0.07] bg-black/25 px-3.5 py-2.5">
+              {favorites.length === 0 ? (
+                <div className="py-1.5 text-center text-[11px] text-zinc-500">
+                  还没有收藏原声，可在 Web UI 历史记录点星标收藏
+                </div>
+              ) : (
+                <div className="flex max-h-32 flex-wrap gap-1.5 overflow-y-auto">
+                  {favorites.map((fav) => (
+                    <button
+                      key={fav.id}
+                      type="button"
+                      onClick={() => handlePlayFavorite(fav)}
+                      className="inline-flex max-w-[220px] items-center gap-1.5 rounded-lg border border-amber-400/25 bg-amber-400/[0.08] px-2.5 py-1 text-left text-[11px] text-zinc-200 outline-none transition-colors hover:border-amber-400/50 hover:bg-amber-400/18"
+                      title={`零额度原声速发 · ${fav.voice_name}`}
+                    >
+                      <Star className="h-3 w-3 shrink-0 fill-amber-400 text-amber-400" />
+                      <span className="truncate">{fav.text}</span>
+                    </button>
+                  ))}
+                </div>
+              )}
+            </div>
+          )}
+
+          {/* Zone 2.5: Built-in Minimal Layout Settings Drawer */}
+          {showLayoutSettings && (
+            <div className="border-t border-white/[0.07] bg-black/30 px-4 py-3">
+              <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+                {/* Position */}
+                <div className="flex items-center justify-between gap-2">
+                  <span className="text-[11px] text-zinc-400">弹出位置</span>
+                  <div className="inline-flex rounded-lg border border-white/[0.08] bg-white/[0.03] p-0.5">
+                    {(
+                      [
+                        { id: 'top', label: '顶部' },
+                        { id: 'center', label: '居中' },
+                        { id: 'bottom', label: '底部' },
+                      ] as const
+                    ).map((opt) => {
+                      const active = pos === opt.id;
+                      return (
+                        <button
+                          key={opt.id}
+                          type="button"
+                          onClick={() =>
+                            onSaveConfig({ ...config, overlay_position: opt.id }, true)
+                          }
+                          className={cn(
+                            'rounded-md px-2.5 py-0.5 text-[11px] font-medium outline-none transition-colors',
+                            active
+                              ? 'bg-zinc-100 text-zinc-950'
+                              : 'text-zinc-400 hover:text-zinc-200'
+                          )}
+                        >
+                          {opt.label}
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+
+                {/* Default Auto-Hide */}
+                <div className="flex items-center justify-between gap-2">
+                  <span className="text-[11px] text-zinc-400">默认发完收起</span>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      const nextAutoHide = !(config.overlay_auto_hide ?? true);
+                      setPinned(!nextAutoHide);
+                      onSaveConfig({ ...config, overlay_auto_hide: nextAutoHide }, true);
+                    }}
+                    className={cn(
+                      'inline-flex h-6 items-center gap-1.5 rounded-lg border px-2.5 text-[11px] font-medium outline-none transition-colors',
+                      config.overlay_auto_hide ?? true
+                        ? 'border-emerald-400/35 bg-emerald-400/15 text-emerald-200'
+                        : 'border-white/[0.08] bg-white/[0.04] text-zinc-400'
+                    )}
+                  >
+                    <span>{config.overlay_auto_hide ?? true ? '开启' : '关闭'}</span>
+                  </button>
+                </div>
+
+                {/* Width */}
+                <div className="flex items-center gap-2.5">
+                  <span className="shrink-0 text-[11px] text-zinc-400">宽度</span>
+                  <input
+                    type="range"
+                    min={500}
+                    max={900}
+                    step={20}
+                    value={cardWidth}
+                    onChange={(e) => setLocalWidth(Number(e.target.value))}
+                    onMouseUp={(e) =>
+                      onSaveConfig(
+                        { ...config, overlay_width: Number((e.target as HTMLInputElement).value) },
+                        true
+                      )
+                    }
+                    onTouchEnd={(e) =>
+                      onSaveConfig(
+                        { ...config, overlay_width: Number((e.target as HTMLInputElement).value) },
+                        true
+                      )
+                    }
+                    className="studio-range flex-1"
+                  />
+                  <span className="w-11 text-right font-mono text-[10px] text-zinc-400">
+                    {cardWidth}px
+                  </span>
+                </div>
+
+                {/* Background Opacity */}
+                <div className="flex items-center gap-2.5">
+                  <span className="shrink-0 text-[11px] text-zinc-400">不透明度</span>
+                  <input
+                    type="range"
+                    min={65}
+                    max={100}
+                    step={1}
+                    value={bgOpacity}
+                    onChange={(e) => setLocalOpacity(Number(e.target.value))}
+                    onMouseUp={(e) =>
+                      onSaveConfig(
+                        { ...config, overlay_opacity: Number((e.target as HTMLInputElement).value) },
+                        true
+                      )
+                    }
+                    onTouchEnd={(e) =>
+                      onSaveConfig(
+                        { ...config, overlay_opacity: Number((e.target as HTMLInputElement).value) },
+                        true
+                      )
+                    }
+                    className="studio-range flex-1"
+                  />
+                  <span className="w-11 text-right font-mono text-[10px] text-zinc-400">
+                    {bgOpacity}%
+                  </span>
+                </div>
+              </div>
+            </div>
+          )}
+
+          {/* Zone 3: Unified Minimal Control Footer (Zero native <select>!) */}
+          <div className="flex items-center justify-between gap-2 rounded-b-[20px] border-t border-white/[0.07] bg-white/[0.02] px-3.5 py-2">
+            {/* Left Cluster: Voice Preset · AI Director · PTT */}
+            <div className="flex min-w-0 items-center gap-1.5">
+              {/* Custom Voice Preset Popover */}
+              <div
+                className="relative"
+                onMouseDown={(e) => e.stopPropagation()}
+              >
+                <button
+                  type="button"
+                  onClick={() => setOpenMenu((m) => (m === 'voice' ? 'none' : 'voice'))}
+                  className={cn(
+                    'inline-flex h-7 max-w-[150px] items-center gap-1 rounded-lg border px-2 text-[11px] font-medium outline-none transition-colors',
+                    openMenu === 'voice'
+                      ? 'border-white/25 bg-white/[0.11] text-zinc-100'
+                      : 'border-white/[0.08] bg-white/[0.04] text-zinc-300 hover:bg-white/[0.08]'
+                  )}
+                  title="切换音色预设"
+                >
+                  <span className="truncate">{config.reference_name || '默认音色'}</span>
+                  <ChevronDown className="h-3 w-3 shrink-0 text-zinc-500" />
+                </button>
+
+                {openMenu === 'voice' && (
+                  <div
+                    style={{
+                      backgroundColor: 'rgba(16, 16, 22, 0.98)',
+                      boxShadow:
+                        '0 14px 36px rgba(0,0,0,0.8), 0 0 0 1px rgba(255,255,255,0.12)',
+                    }}
+                    className="absolute bottom-9 left-0 z-30 min-w-[190px] max-w-[260px] rounded-xl p-1"
+                  >
+                    {config.presets.length === 0 ? (
+                      <div className="px-2.5 py-2 text-[11px] text-zinc-500">暂无音色预设</div>
+                    ) : (
+                      config.presets.map((p) => {
+                        const active = p.name === config.reference_name;
+                        return (
+                          <button
+                            key={p.name}
+                            type="button"
+                            onClick={() => {
+                              setOpenMenu('none');
+                              onSaveConfig(
+                                {
+                                  ...config,
+                                  reference_id: p.reference_id,
+                                  reference_name: p.name,
+                                  tts_model: p.model,
+                                  speed: p.speed,
+                                  volume: p.volume,
+                                  temperature: p.temperature,
+                                  top_p: p.top_p,
+                                  latency: p.latency,
+                                  language: p.language,
+                                },
+                                true
+                              );
+                              focusEditor();
+                            }}
+                            className={cn(
+                              'flex w-full items-center justify-between gap-2 rounded-lg px-2.5 py-1.5 text-left text-[11px] outline-none transition-colors',
+                              active
+                                ? 'bg-white/[0.1] font-medium text-zinc-100'
+                                : 'text-zinc-300 hover:bg-white/[0.06]'
+                            )}
+                          >
+                            <span className="truncate">{p.name}</span>
+                            {active && <Check className="h-3 w-3 shrink-0 text-emerald-400" />}
+                          </button>
+                        );
+                      })
+                    )}
+                  </div>
+                )}
+              </div>
+
+              {/* Unified Split AI Pill: [✦ AI ^A | 软萌可爱 ▾] */}
+              <div
+                className="relative flex items-center"
+                onMouseDown={(e) => e.stopPropagation()}
+              >
+                <button
+                  type="button"
+                  onClick={handleAiGenerate}
+                  disabled={aiGenerating}
+                  className="inline-flex h-7 items-center gap-1 rounded-l-lg border border-r-0 border-violet-400/25 bg-violet-400/[0.12] px-2 text-[11px] font-medium text-violet-200 outline-none transition-colors hover:bg-violet-400/22 disabled:opacity-50"
+                  title="AI 润色或生成台词 (Ctrl+A)"
+                >
+                  <Wand2 className="h-3 w-3" />
+                  <span>AI</span>
+                  <kbd className="font-mono text-[10px] text-violet-300/75">^A</kbd>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setOpenMenu((m) => (m === 'style' ? 'none' : 'style'))}
+                  className={cn(
+                    'inline-flex h-7 max-w-[110px] items-center gap-1 rounded-r-lg border border-violet-400/25 px-2 text-[11px] outline-none transition-colors',
+                    openMenu === 'style'
+                      ? 'bg-violet-400/25 text-violet-100'
+                      : 'bg-violet-400/[0.07] text-violet-200/85 hover:bg-violet-400/18'
+                  )}
+                  title="切换 AI 风格"
+                >
+                  <span className="truncate">{activeStyle?.name || '软萌可爱'}</span>
+                  <ChevronDown className="h-3 w-3 shrink-0 opacity-70" />
+                </button>
+
+                {openMenu === 'style' && aiStyles.length > 0 && (
+                  <div
+                    style={{
+                      backgroundColor: 'rgba(16, 16, 22, 0.98)',
+                      boxShadow:
+                        '0 14px 36px rgba(0,0,0,0.8), 0 0 0 1px rgba(167,139,250,0.28)',
+                    }}
+                    className="absolute bottom-9 left-0 z-30 min-w-[170px] rounded-xl p-1"
+                  >
+                    {aiStyles.map((st) => {
+                      const active = st.id === (config.ai_active_style_id || 'cute');
+                      return (
+                        <button
+                          key={st.id}
+                          type="button"
+                          onClick={() => {
+                            setOpenMenu('none');
+                            onSaveConfig({ ...config, ai_active_style_id: st.id }, true);
+                            focusEditor();
+                          }}
+                          className={cn(
+                            'flex w-full items-center justify-between gap-2 rounded-lg px-2.5 py-1.5 text-left text-[11px] outline-none transition-colors',
+                            active
+                              ? 'bg-violet-400/20 font-medium text-violet-100'
+                              : 'text-zinc-300 hover:bg-white/[0.06]'
+                          )}
+                        >
+                          <span className="truncate">{st.name}</span>
+                          {active && <Check className="h-3 w-3 shrink-0 text-violet-300" />}
+                        </button>
+                      );
+                    })}
+                  </div>
+                )}
+              </div>
+
+              {/* PTT Pill */}
+              <button
+                type="button"
+                onMouseDown={() => api.pttStart().catch(() => {})}
+                onMouseUp={() => api.pttStop().catch(() => {})}
+                onMouseLeave={() => {
+                  if (telemetry.ptt) api.pttStop().catch(() => {});
+                }}
+                className={cn(
+                  'inline-flex h-7 shrink-0 items-center gap-1 rounded-lg border px-2 text-[11px] font-medium outline-none transition-colors',
+                  telemetry.ptt
+                    ? 'border-red-400/50 bg-red-500/20 text-red-200'
+                    : 'border-white/[0.08] bg-white/[0.04] text-zinc-300 hover:bg-white/[0.08]'
+                )}
+                title="按住说话 (PTT)"
+              >
+                <Mic className="h-3 w-3" />
+                <span>PTT</span>
+              </button>
+            </div>
+
+            {/* Right Cluster: Favorites · Mute · Pin · Stop */}
+            <div className="flex shrink-0 items-center gap-1">
+              <button
+                type="button"
+                onClick={() => { setShowFavorites((v) => !v); setShowLayoutSettings(false); }}
+                className={cn(
+                  'inline-flex h-7 items-center gap-1 rounded-lg border px-2 text-[11px] font-medium outline-none transition-colors',
                   showFavorites
-                    ? 'border-amber-400/40 bg-amber-400/15 text-amber-200'
-                    : 'border-white/[0.08] bg-white/[0.03] text-zinc-300 hover:bg-white/[0.08]'
+                    ? 'border-amber-400/40 bg-amber-400/18 text-amber-200'
+                    : 'border-white/[0.08] bg-white/[0.04] text-zinc-300 hover:bg-white/[0.08]'
                 )}
                 title="展开/收起收藏原声速发"
               >
@@ -598,222 +1041,64 @@ export function OverlayView({
                 type="button"
                 onClick={onToggleMute}
                 className={cn(
-                  'inline-flex items-center justify-center rounded-lg border p-1.5 transition-colors',
+                  'inline-flex h-7 w-7 items-center justify-center rounded-lg border outline-none transition-colors',
                   telemetry.muted
-                    ? 'border-red-500/40 bg-red-500/15 text-red-300'
-                    : 'border-white/[0.08] bg-white/[0.03] text-zinc-400 hover:bg-white/[0.08] hover:text-zinc-200'
+                    ? 'border-red-500/40 bg-red-500/18 text-red-300'
+                    : 'border-white/[0.08] bg-white/[0.04] text-zinc-400 hover:bg-white/[0.08] hover:text-zinc-200'
                 )}
                 title={telemetry.muted ? '已静音（点击取消）' : '静音虚拟麦'}
               >
-                {telemetry.muted ? <VolumeX className="h-3.5 w-3.5" /> : <Volume2 className="h-3.5 w-3.5" />}
+                {telemetry.muted ? (
+                  <VolumeX className="h-3.5 w-3.5" />
+                ) : (
+                  <Volume2 className="h-3.5 w-3.5" />
+                )}
               </button>
 
               <button
                 type="button"
                 onClick={() => setPinned((p) => !p)}
                 className={cn(
-                  'inline-flex items-center gap-1 rounded-lg border px-2 py-1 text-[11px] transition-colors',
+                  'inline-flex h-7 items-center gap-1 rounded-lg border px-2 text-[11px] outline-none transition-colors',
                   pinned
-                    ? 'border-sky-400/40 bg-sky-400/15 text-sky-200'
-                    : 'border-white/[0.08] bg-white/[0.03] text-zinc-400 hover:bg-white/[0.08] hover:text-zinc-200'
+                    ? 'border-sky-400/40 bg-sky-400/18 text-sky-200'
+                    : 'border-white/[0.08] bg-white/[0.04] text-zinc-400 hover:bg-white/[0.08] hover:text-zinc-200'
                 )}
                 title={pinned ? '已钉住：发送后保持浮层打开' : '自动收起：发送后立即隐藏浮层'}
               >
                 {pinned ? <Pin className="h-3 w-3" /> : <PinOff className="h-3 w-3" />}
-                <span>{pinned ? '钉住' : '发完收起'}</span>
+                <span>{pinned ? '钉住' : '收起'}</span>
               </button>
 
               <button
                 type="button"
-                onClick={hideNativeOverlay}
-                className="inline-flex items-center justify-center rounded-lg border border-white/[0.08] bg-white/[0.03] p-1.5 text-zinc-400 hover:bg-white/[0.08] hover:text-zinc-100"
-                title="隐藏浮层 (Esc)"
-              >
-                <X className="h-3.5 w-3.5" />
-              </button>
-            </div>
-          </div>
-
-          {/* Collapsible Favorites Quick-Play Drawer */}
-          <AnimatePresence initial={false}>
-            {showFavorites && (
-              <motion.div
-                initial={{ height: 0, opacity: 0 }}
-                animate={{ height: 'auto', opacity: 1 }}
-                exit={{ height: 0, opacity: 0 }}
-                transition={{ duration: 0.16 }}
-                className="overflow-hidden border-b border-white/[0.07] bg-white/[0.02]"
-              >
-                <div className="max-h-40 overflow-y-auto p-2.5">
-                  {favorites.length === 0 ? (
-                    <div className="py-3 text-center text-xs text-zinc-500">
-                      还没有收藏的原声片段，可在 Web UI 历史记录点击星标收藏。
-                    </div>
-                  ) : (
-                    <div className="flex flex-wrap gap-1.5">
-                      {favorites.map((fav) => (
-                        <button
-                          key={fav.id}
-                          type="button"
-                          onClick={() => handlePlayFavorite(fav)}
-                          className="group inline-flex max-w-[240px] items-center gap-1.5 rounded-lg border border-amber-400/20 bg-amber-400/[0.07] px-2.5 py-1.5 text-left text-xs text-zinc-200 transition-all hover:border-amber-400/45 hover:bg-amber-400/15"
-                          title={`零额度原声速发 · ${fav.voice_name}`}
-                        >
-                          <Star className="h-3 w-3 shrink-0 fill-amber-400 text-amber-400" />
-                          <span className="truncate">{fav.text}</span>
-                        </button>
-                      ))}
-                    </div>
-                  )}
-                </div>
-              </motion.div>
-            )}
-          </AnimatePresence>
-
-          {/* Rich ContentEditable Composer */}
-          <div className="relative px-4 pt-3 pb-2">
-            {!hasText && (
-              <div className="pointer-events-none absolute top-3 left-4 text-sm text-zinc-500">
-                输入台词直接发送… 输入 / 插入情绪标签，Ctrl+A AI 润色
-              </div>
-            )}
-            <div
-              ref={editorRef}
-              contentEditable
-              suppressContentEditableWarning
-              spellCheck={false}
-              onCompositionStart={() => {
-                isComposingRef.current = true;
-              }}
-              onCompositionEnd={() => {
-                isComposingRef.current = false;
-                syncHasText();
-                checkSlashTrigger();
-              }}
-              onBeforeInput={(e) => {
-                const ie = e.nativeEvent as InputEvent;
-                if (
-                  ie.inputType === 'insertParagraph' &&
-                  !isComposingRef.current &&
-                  !ie.isComposing
-                ) {
-                  e.preventDefault();
-                }
-              }}
-              onInput={() => {
-                syncHasText();
-                if (!isComposingRef.current) {
-                  checkSlashTrigger();
-                }
-              }}
-              onKeyDown={(e) => {
-                if (isComposingRef.current || e.nativeEvent.isComposing || e.keyCode === 229) {
-                  return;
-                }
-                if (slashQuery !== null && slashCandidates.length > 0) {
-                  if (e.key === 'ArrowRight' || e.key === 'ArrowDown') {
-                    e.preventDefault();
-                    setSlashIndex((i) => (i + 1) % slashCandidates.length);
-                    return;
-                  }
-                  if (e.key === 'ArrowLeft' || e.key === 'ArrowUp') {
-                    e.preventDefault();
-                    setSlashIndex((i) => (i - 1 + slashCandidates.length) % slashCandidates.length);
-                    return;
-                  }
-                  if (e.key === 'Enter' || e.key === 'Tab') {
-                    e.preventDefault();
-                    const picked = slashCandidates[slashIndex];
-                    if (picked) insertSlashEmotion(picked.tag, picked.label);
-                    return;
-                  }
-                }
-                if (e.key === 'Enter' && !e.shiftKey) {
-                  e.preventDefault();
-                  handleSend();
-                }
-              }}
-              className="min-h-[54px] max-h-[140px] select-text overflow-y-auto whitespace-pre-wrap break-words text-[15px] leading-relaxed text-zinc-100 outline-none"
-            />
-          </div>
-
-          {/* Single-Row Compact Bottom Action Bar */}
-          <div className="flex items-center justify-between gap-2 border-t border-white/[0.06] bg-white/[0.015] px-3 py-2">
-            <div className="flex min-w-0 items-center gap-1.5">
-              <button
-                type="button"
-                onMouseDown={() => api.pttStart().catch(() => {})}
-                onMouseUp={() => api.pttStop().catch(() => {})}
-                onMouseLeave={() => {
-                  if (telemetry.ptt) api.pttStop().catch(() => {});
+                onClick={() => {
+                  setShowLayoutSettings((v) => !v);
+                  setShowFavorites(false);
                 }}
                 className={cn(
-                  'inline-flex shrink-0 items-center gap-1 rounded-lg border px-2.5 py-1 text-xs font-medium transition-colors',
-                  telemetry.ptt
-                    ? 'border-red-400/50 bg-red-500/20 text-red-200'
-                    : 'border-white/[0.08] bg-white/[0.03] text-zinc-300 hover:bg-white/[0.08]'
+                  'inline-flex h-7 w-7 items-center justify-center rounded-lg border outline-none transition-colors',
+                  showLayoutSettings
+                    ? 'border-white/30 bg-white/[0.14] text-zinc-100'
+                    : 'border-white/[0.08] bg-white/[0.04] text-zinc-400 hover:bg-white/[0.08] hover:text-zinc-200'
                 )}
+                title="浮层排版设置"
               >
-                <Mic className="h-3.5 w-3.5" />
-                <span>PTT</span>
+                <SlidersHorizontal className="h-3.5 w-3.5" />
               </button>
 
-              {aiStyles.length > 0 && (
-                <select
-                  value={config.ai_active_style_id || 'cute'}
-                  onChange={(e) =>
-                    onSaveConfig({ ...config, ai_active_style_id: e.target.value }, true)
-                  }
-                  className="max-w-[125px] truncate rounded-lg border border-white/[0.08] bg-white/[0.03] px-2 py-1 text-xs text-zinc-300 outline-none hover:bg-white/[0.08]"
-                >
-                  {aiStyles.map((st) => (
-                    <option key={st.id} value={st.id}>
-                      {st.name}
-                    </option>
-                  ))}
-                </select>
-              )}
-
-              <button
-                type="button"
-                onClick={handleAiGenerate}
-                disabled={aiGenerating}
-                className="inline-flex shrink-0 items-center gap-1 rounded-lg border border-violet-400/30 bg-violet-400/12 px-2.5 py-1 text-xs font-medium text-violet-200 transition-colors hover:bg-violet-400/22 disabled:opacity-50"
-                title="AI 润色或生成台词 (Ctrl+A)"
-              >
-                <Wand2 className="h-3.5 w-3.5" />
-                <span>AI</span>
-                <kbd className="hidden rounded bg-black/30 px-1 font-mono text-[10px] text-violet-300/80 sm:inline">
-                  ^A
-                </kbd>
-              </button>
-            </div>
-
-            <div className="flex shrink-0 items-center gap-1.5">
               <button
                 type="button"
                 onClick={() => api.interrupt().catch(() => {})}
-                className="inline-flex items-center gap-1 rounded-lg border border-white/[0.08] bg-white/[0.03] px-2.5 py-1 text-xs text-zinc-400 hover:bg-white/[0.08] hover:text-zinc-200"
+                className="inline-flex h-7 w-7 items-center justify-center rounded-lg border border-white/[0.08] bg-white/[0.04] text-zinc-400 outline-none transition-colors hover:bg-white/[0.08] hover:text-zinc-100"
                 title="打断当前播报"
               >
                 <Square className="h-3 w-3" />
-                <span>打断</span>
               </button>
-
-              <motion.button
-                whileTap={{ scale: 0.95 }}
-                type="button"
-                onClick={handleSend}
-                disabled={!hasText || sending}
-                className="inline-flex items-center gap-1.5 rounded-lg bg-zinc-100 px-3 py-1 text-xs font-semibold text-zinc-950 shadow-sm transition-opacity hover:bg-white disabled:opacity-40"
-              >
-                <Send className="h-3.5 w-3.5" />
-                <span>发送</span>
-              </motion.button>
             </div>
           </div>
         </div>
-      </motion.div>
+      </div>
     </div>
   );
 }
