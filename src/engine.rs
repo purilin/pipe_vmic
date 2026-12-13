@@ -83,6 +83,32 @@ pub enum EngineEvent {
     Preview { model_id: Option<String> },
 }
 
+fn extract_emotion_tags(text: &str) -> Vec<String> {
+    let mut tags = Vec::new();
+    let bytes = text.as_bytes();
+    let mut i = 0;
+    while i < bytes.len() {
+        if bytes[i] == b'[' {
+            if let Some(rel_end) = text[i + 1..].find(']') {
+                let inner = text[i + 1..i + 1 + rel_end].trim();
+                if !inner.is_empty()
+                    && inner.len() <= 32
+                    && inner
+                        .bytes()
+                        .all(|b| b.is_ascii_alphanumeric() || b == b' ' || b == b'-' || b == b'_')
+                {
+                    tags.push(format!("[{}]", inner.to_ascii_lowercase()));
+                }
+                i += rel_end + 2;
+                continue;
+            }
+        }
+        let ch = text[i..].chars().next().unwrap();
+        i += ch.len_utf8();
+    }
+    tags
+}
+
 pub fn expand_inline_phonemes(raw: &str) -> String {
     let bytes = raw.as_bytes();
     let mut out = String::with_capacity(raw.len());
@@ -334,6 +360,14 @@ impl FishVMicEngine {
         let clean = expanded.as_str();
         if clean.is_empty() {
             return Err(anyhow!("输入文本为空"));
+        }
+        let used_tags = extract_emotion_tags(clean);
+        if !used_tags.is_empty() {
+            let mut cfg = self.config.write().unwrap();
+            for tag in used_tags {
+                *cfg.emotion_usage.entry(tag).or_insert(0) += 1;
+            }
+            let _ = save_config(&cfg);
         }
         if interrupt_previous {
             self.interrupt();

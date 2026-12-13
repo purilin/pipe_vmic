@@ -328,24 +328,34 @@ export function SpeakView({
       });
     }
 
-    // 2. Fish Audio Emotions / Tones / Audio Effects ALWAYS outrank untoned pinyin (e.g. /l -> [laughing] first!)
-    const scoredEmotions: { score: number; opt: SlashOption }[] = [];
+    // 2. Fish Audio Emotions / Tones / Audio Effects — prioritize most-used emotions (phonemes untouched)
+    const usageMap = config.emotion_usage ?? {};
+    const getUsage = (tag: string, aliases: string[]) => {
+      let total = usageMap[tag.toLowerCase()] ?? 0;
+      for (const a of aliases) {
+        total += usageMap[`[${a.toLowerCase()}]`] ?? 0;
+      }
+      return total;
+    };
+    const scoredEmotions: { score: number; usage: number; popular: number; opt: SlashOption }[] = [];
     for (const item of EMOTION_TAGS) {
       const name = item.tag.slice(1, -1).toLowerCase();
       const aliases = item.aliases ?? [];
+      const usage = getUsage(item.tag, aliases);
       let score = 999;
 
       if (!q) {
-        if (item.popular) score = 10;
+        if (usage > 0) score = 0;
+        else if (item.popular) score = 10;
         else continue;
       } else if (name === q || aliases.includes(q)) {
         score = 0;
       } else if (name.startsWith(q) || aliases.some((a) => a.startsWith(q))) {
-        score = item.popular ? 1 : 2;
+        score = 1;
       } else if (item.label === q) {
         score = 1;
       } else if (item.label.includes(q)) {
-        score = item.popular ? 3 : 4;
+        score = 3;
       } else if (name.includes(q) || aliases.some((a) => a.includes(q))) {
         score = 5;
       }
@@ -353,6 +363,8 @@ export function SpeakView({
       if (score < 999) {
         scoredEmotions.push({
           score,
+          usage,
+          popular: item.popular ? 1 : 0,
           opt: {
             id: `emo-${name}`,
             kind: 'emotion',
@@ -364,7 +376,13 @@ export function SpeakView({
         });
       }
     }
-    scoredEmotions.sort((a, b) => a.score - b.score || a.opt.hint.length - b.opt.hint.length);
+    scoredEmotions.sort(
+      (a, b) =>
+        a.score - b.score ||
+        b.usage - a.usage ||
+        b.popular - a.popular ||
+        a.opt.hint.length - b.opt.hint.length
+    );
     for (const s of scoredEmotions.slice(0, 8)) {
       opts.push(s.opt);
     }
@@ -409,7 +427,7 @@ export function SpeakView({
     }
 
     return opts.slice(0, 10);
-  }, [activeSlash]);
+  }, [activeSlash, config.emotion_usage]);
 
   const hashOptions = useMemo(() => {
     if (hashQuery === null) return [];

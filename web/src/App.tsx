@@ -157,6 +157,19 @@ export default function App() {
             setPreviewingId(msg.model_id ?? null);
           } else if (msg.type === 'history' && msg.record) {
             setHistory((prev) => [...prev.slice(-99), msg.record]);
+            const recText = String(msg.record.text || '');
+            const matches = recText.match(/\[[a-zA-Z0-9_\- ]+\]/g);
+            if (matches && matches.length > 0) {
+              setConfig((prev) => {
+                if (!prev) return prev;
+                const nextUsage = { ...(prev.emotion_usage || {}) };
+                for (const m of matches) {
+                  const key = m.toLowerCase();
+                  nextUsage[key] = (nextUsage[key] || 0) + 1;
+                }
+                return { ...prev, emotion_usage: nextUsage };
+              });
+            }
           } else if (msg.type === 'toast' && msg.message) {
             if (msg.kind === 'error') toast.error(msg.message);
             else toast.message(msg.message);

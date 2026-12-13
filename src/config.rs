@@ -1,5 +1,6 @@
 use anyhow::{anyhow, Result};
 use serde::{Deserialize, Serialize};
+use std::collections::HashMap;
 use std::fs;
 use std::path::{Path, PathBuf};
 
@@ -274,6 +275,10 @@ pub struct AppConfig {
     pub ai_active_style_id: String,
     #[serde(default = "default_ai_styles")]
     pub ai_styles: Vec<AiStylePreset>,
+
+    // Emotion tag frequency stats (e.g. "[happy]" -> 12)
+    #[serde(default)]
+    pub emotion_usage: HashMap<String, u32>,
 }
 
 impl Default for AppConfig {
@@ -333,6 +338,7 @@ impl Default for AppConfig {
             ai_include_history: true,
             ai_active_style_id: default_ai_active_style(),
             ai_styles: default_ai_styles(),
+            emotion_usage: HashMap::new(),
         }
     }
 }

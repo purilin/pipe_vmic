@@ -78,6 +78,7 @@ export interface AppConfig {
   ai_include_history?: boolean;
   ai_active_style_id?: string;
   ai_styles?: AiStylePreset[];
+  emotion_usage?: Record<string, number>;
 }
 
 export interface ConfigEnvelope {
