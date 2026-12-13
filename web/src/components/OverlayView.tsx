@@ -172,7 +172,7 @@ export function OverlayView({
   const isComposingRef = useRef(false);
   const [hasText, setHasText] = useState(false);
   const [sending, setSending] = useState(false);
-  const [, setWakeTick] = useState(0);
+  const [repaintPulse, setRepaintPulse] = useState(false);
 
   // Pin state initialized from !overlay_auto_hide
   const [pinned, setPinned] = useState(!(config.overlay_auto_hide ?? true));
@@ -222,11 +222,11 @@ export function OverlayView({
     focusEditor();
     window.__pipeVmicOverlayShow = () => {
       setOpenMenu('none');
-      setWakeTick((n) => n + 1);
-      // Force WebKitGTK software compositor to repaint the full card immediately
+      setRepaintPulse(true);
       void document.documentElement.offsetHeight;
       onRefresh().catch(() => {});
       requestAnimationFrame(() => {
+        setRepaintPulse(false);
         focusEditor();
       });
     };
@@ -445,6 +445,7 @@ export function OverlayView({
 
   // Solid-translucent studio surface (NO backdrop-blur so WebKitGTK never drops the background!)
   const surfaceStyle: React.CSSProperties = {
+    opacity: repaintPulse ? 0.996 : 1,
     backgroundColor: `rgba(13, 13, 18, ${(bgOpacity / 100).toFixed(2)})`,
     backgroundImage:
       'radial-gradient(ellipse 85% 65% at 50% 0%, rgba(var(--app-accent-rgb), 0.13), transparent 70%)',

@@ -63,7 +63,8 @@ static gboolean deferred_redraw_and_focus(gpointer user_data) {
     if (app->window && gtk_widget_get_visible(GTK_WIDGET(app->window))) {
         gtk_widget_queue_draw(GTK_WIDGET(app->window));
         if (app->webview) {
-            gtk_widget_queue_draw(GTK_WIDGET(app->webview));
+            gtk_widget_queue_allocate(GTK_WIDGET(app->webview));
+        gtk_widget_queue_draw(GTK_WIDGET(app->webview));
             gtk_widget_grab_focus(GTK_WIDGET(app->webview));
             webkit_web_view_evaluate_javascript(
                 app->webview,
@@ -87,6 +88,7 @@ static void show_overlay(OverlayApp *app) {
     gtk_window_present(app->window);
     gtk_widget_queue_draw(GTK_WIDGET(app->window));
     if (app->webview) {
+        gtk_widget_queue_allocate(GTK_WIDGET(app->webview));
         gtk_widget_queue_draw(GTK_WIDGET(app->webview));
         gtk_widget_grab_focus(GTK_WIDGET(app->webview));
         webkit_web_view_evaluate_javascript(
@@ -298,6 +300,10 @@ static void on_activate(GtkApplication *gtk_app, gpointer user_data) {
     WebKitSettings *settings = webkit_web_view_get_settings(wv);
     webkit_settings_set_enable_javascript(settings, TRUE);
     webkit_settings_set_enable_developer_extras(settings, FALSE);
+    webkit_settings_set_hardware_acceleration_policy(
+        settings,
+        WEBKIT_HARDWARE_ACCELERATION_POLICY_NEVER
+    );
 
     gtk_window_set_child(app->window, GTK_WIDGET(wv));
 

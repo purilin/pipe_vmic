@@ -75,6 +75,8 @@
             wrapProgram $out/bin/pipe-vmic-overlay \
               --prefix LD_PRELOAD : "${pkgs.gtk4-layer-shell}/lib/libgtk4-layer-shell.so" \
               --set-default WEBKIT_DISABLE_DMABUF_RENDERER 1 \
+              --set-default WEBKIT_DISABLE_COMPOSITING_MODE 1 \
+              --set-default GSK_RENDERER cairo \
               --prefix GIO_EXTRA_MODULES : "${pkgs.glib-networking}/lib/gio/modules"
           '';
 
