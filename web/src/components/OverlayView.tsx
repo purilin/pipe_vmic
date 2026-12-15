@@ -199,7 +199,7 @@ function renderComposerFromText(root: HTMLElement, text: string) {
   }
 }
 
-type OpenMenu = 'none' | 'voice' | 'style';
+type OpenMenu = 'none' | 'voice' | 'style' | 'delay';
 
 export function OverlayView({
   config,
@@ -1361,8 +1361,89 @@ export function OverlayView({
               </button>
             </div>
 
-            {/* Right Cluster: Favorites · Mute · Pin · Stop */}
+            {/* Right Cluster: Delay · Favorites · Mute · Pin · Layout · Stop */}
             <div className="flex shrink-0 items-center gap-1">
+              <div className="relative" onMouseDown={(e) => e.stopPropagation()}>
+                <button
+                  type="button"
+                  onClick={() => setOpenMenu((m) => (m === 'delay' ? 'none' : 'delay'))}
+                  className={cn(
+                    'inline-flex h-7 items-center gap-1 rounded-lg border px-2 font-mono text-[11px] outline-none transition-colors',
+                    (config.send_delay_ms ?? 0) > 0
+                      ? 'border-amber-400/40 bg-amber-400/18 text-amber-200'
+                      : 'border-white/[0.08] bg-white/[0.04] text-zinc-400 hover:bg-white/[0.08] hover:text-zinc-200'
+                  )}
+                  title="设置发送延迟时间"
+                >
+                  <Clock className="h-3 w-3" />
+                  <span>
+                    {(config.send_delay_ms ?? 0) > 0
+                      ? `${((config.send_delay_ms ?? 0) / 1000).toFixed(
+                          (config.send_delay_ms ?? 0) % 1000 === 0 ? 0 : 1
+                        )}s`
+                      : '0s'}
+                  </span>
+                </button>
+                {openMenu === 'delay' && (
+                  <div
+                    style={{
+                      backgroundColor: 'rgba(16, 16, 22, 0.98)',
+                      boxShadow:
+                        '0 14px 36px rgba(0,0,0,0.8), 0 0 0 1px rgba(255,255,255,0.12)',
+                    }}
+                    className="absolute right-0 bottom-9 z-30 w-48 rounded-xl p-2"
+                  >
+                    <div className="mb-1.5 flex items-center justify-between px-0.5 text-[10px] text-zinc-400">
+                      <span>发送延迟</span>
+                      <span className="font-mono text-zinc-500">
+                        {((config.send_delay_ms ?? 0) / 1000).toFixed(1)}s
+                      </span>
+                    </div>
+                    <div className="grid grid-cols-3 gap-1">
+                      {[0, 500, 1000, 2000, 3000, 5000].map((ms) => {
+                        const active = (config.send_delay_ms ?? 0) === ms;
+                        return (
+                          <button
+                            key={ms}
+                            type="button"
+                            onClick={() => {
+                              onSaveConfig({ ...config, send_delay_ms: ms }, true);
+                              setOpenMenu('none');
+                              focusEditor();
+                            }}
+                            className={cn(
+                              'rounded-lg px-2 py-1 font-mono text-[11px] outline-none transition-colors',
+                              active
+                                ? 'bg-amber-400/25 text-amber-100 ring-1 ring-amber-400/45'
+                                : 'bg-white/[0.04] text-zinc-300 hover:bg-white/[0.1]'
+                            )}
+                          >
+                            {ms === 0 ? '关闭' : `${ms / 1000}s`}
+                          </button>
+                        );
+                      })}
+                    </div>
+                    <div className="mt-2 flex items-center justify-between gap-1.5 border-t border-white/[0.07] pt-2">
+                      <span className="text-[10px] text-zinc-500">自定义(秒)</span>
+                      <input
+                        type="number"
+                        min={0}
+                        max={30}
+                        step={0.5}
+                        value={Number(((config.send_delay_ms ?? 0) / 1000).toFixed(1))}
+                        onChange={(e) => {
+                          const sec = Math.min(30, Math.max(0, Number(e.target.value) || 0));
+                          onSaveConfig(
+                            { ...config, send_delay_ms: Math.round(sec * 1000) },
+                            true
+                          );
+                        }}
+                        className="w-16 rounded-md border border-white/10 bg-zinc-950 px-1.5 py-0.5 text-right font-mono text-[11px] text-zinc-100 outline-none"
+                      />
+                    </div>
+                  </div>
+                )}
+              </div>
               <button
                 type="button"
                 onClick={() => { setShowFavorites((v) => !v); setShowLayoutSettings(false); }}

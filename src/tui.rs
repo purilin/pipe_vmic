@@ -30,6 +30,7 @@ const SLASH_COMMANDS: &[(&str, &str)] = &[
     ("/test", "发送免费测试提示音到虚拟麦"),
     ("/wivrn", "开关 WiVRn VR 路由模式"),
     ("/monitor", "开关本地耳机返听"),
+    ("/delay", "设置发送延迟秒数: /delay 1.5（设为 0 关闭）"),
     ("/mute", "开关虚拟麦静音"),
     ("/credit", "查询 Fish Audio API 余额"),
     ("/stop", "打断当前播报与试听 (Esc)"),
@@ -844,6 +845,44 @@ fn handle_slash(
                 Style::default().fg(Color::Cyan),
             )));
         }
+        "/delay" => {
+            if arg.is_empty() {
+                let ms = engine.get_config().send_delay_ms;
+                if ms == 0 {
+                    state.logs.push(Line::from(Span::styled(
+                        "  当前发送延迟: 关闭 (0s) — 用法: /delay 1.5 或 /delay 0",
+                        Style::default().fg(Color::DarkGray),
+                    )));
+                } else {
+                    state.logs.push(Line::from(Span::styled(
+                        format!("  当前发送延迟: {:.1}s ({}ms) — 输入 /delay 0 关闭", ms as f32 / 1000.0, ms),
+                        Style::default().fg(Color::Yellow),
+                    )));
+                }
+            } else if let Ok(secs) = arg.parse::<f32>() {
+                let clamped_ms = ((secs.clamp(0.0, 30.0)) * 1000.0).round() as u32;
+                let mut cfg = engine.get_config();
+                cfg.send_delay_ms = clamped_ms;
+                let _ = engine.update_config(cfg);
+                let _ = engine.save_current_config();
+                if clamped_ms == 0 {
+                    state.logs.push(Line::from(Span::styled(
+                        "  ✓ 已关闭发送延迟",
+                        Style::default().fg(Color::Green),
+                    )));
+                } else {
+                    state.logs.push(Line::from(Span::styled(
+                        format!("  ✓ 发送延迟已设为 {:.1}s", clamped_ms as f32 / 1000.0),
+                        Style::default().fg(Color::Yellow),
+                    )));
+                }
+            } else {
+                state.logs.push(Line::from(Span::styled(
+                    "  用法: /delay <秒数>，例如 /delay 1.5 或 /delay 0（最大 30 秒）",
+                    Style::default().fg(Color::Red),
+                )));
+            }
+        }
         "/mute" => {
             let m = !engine.is_muted();
             engine.set_muted(m);
@@ -970,6 +1009,15 @@ fn draw_ui(f: &mut Frame, engine: &FishVMicEngine, state: &TuiState) {
     }
     if cfg.monitor_enabled {
         header_spans.push(Span::styled("[MON] ", Style::default().fg(Color::Cyan)));
+    }
+    if cfg.send_delay_ms > 0 {
+        let secs = cfg.send_delay_ms as f32 / 1000.0;
+        let txt = if cfg.send_delay_ms % 1000 == 0 {
+            format!("[DLY {}s] ", cfg.send_delay_ms / 1000)
+        } else {
+            format!("[DLY {:.1}s] ", secs)
+        };
+        header_spans.push(Span::styled(txt, Style::default().fg(Color::Yellow)));
     }
     if engine.is_muted() {
         header_spans.push(Span::styled("[MUTE] ", Style::default().fg(Color::Red)));

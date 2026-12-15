@@ -253,6 +253,8 @@ pub struct AppConfig {
     pub overlay_width: u32,
     #[serde(default = "default_overlay_opacity")]
     pub overlay_opacity: u8,
+    #[serde(default)]
+    pub send_delay_ms: u32,
 
     // Collections
     #[serde(default = "default_presets")]
@@ -329,6 +331,7 @@ impl Default for AppConfig {
             overlay_auto_hide: true,
             overlay_width: default_overlay_width(),
             overlay_opacity: default_overlay_opacity(),
+            send_delay_ms: 0,
             presets: default_presets(),
             quick_phrases: default_quick_phrases(),
             ai_api_base: default_ai_api_base(),
@@ -490,6 +493,11 @@ impl AppConfig {
                 let o: u8 = v.parse()?;
                 self.overlay_opacity = o.clamp(55, 100);
                 Ok(self.overlay_opacity.to_string())
+            }
+            "send_delay_ms" => {
+                let ms: u32 = v.parse()?;
+                self.send_delay_ms = ms.min(30_000);
+                Ok(self.send_delay_ms.to_string())
             }
             _ => Err(anyhow!("未知配置项: {key}")),
         }

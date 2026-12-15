@@ -287,6 +287,9 @@ export function SpeakView({
   const [pttBusy, setPttBusy] = useState(false);
   const [pulseSeq, setPulseSeq] = useState(0);
 
+  // Send delay popover
+  const [delayOpen, setDelayOpen] = useState(false);
+
   // Inline `/` slash palette
   const [activeSlash, setActiveSlash] = useState<ActiveSlashInfo | null>(null);
   const [slashIdx, setSlashIdx] = useState(0);
@@ -1929,6 +1932,80 @@ export function SpeakView({
                 </div>
 
                 <div className="flex shrink-0 items-center gap-1.5">
+                  {/* Send Delay Popover */}
+                  <div className="relative">
+                    <motion.button
+                      whileTap={{ scale: 0.94 }}
+                      type="button"
+                      onClick={() => setDelayOpen((v) => !v)}
+                      className={cn(
+                        'inline-flex shrink-0 items-center gap-1 rounded-lg border px-2.5 py-1.5 font-mono text-[11px] whitespace-nowrap transition-colors',
+                        (config.send_delay_ms ?? 0) > 0
+                          ? 'border-amber-400/45 bg-amber-400/15 text-amber-200'
+                          : 'border-white/[0.08] bg-white/[0.03] text-zinc-400 hover:bg-white/[0.08] hover:text-zinc-200'
+                      )}
+                      title="设置发送延迟时间（发送/速发前倒计时，可随时打断）"
+                    >
+                      <Clock className="h-3 w-3" />
+                      {(config.send_delay_ms ?? 0) > 0
+                        ? `${((config.send_delay_ms ?? 0) / 1000).toFixed(
+                            (config.send_delay_ms ?? 0) % 1000 === 0 ? 0 : 1
+                          )}s`
+                        : '延迟'}
+                    </motion.button>
+                    {delayOpen && (
+                      <div className="absolute right-0 bottom-10 z-40 w-52 rounded-xl border border-white/15 bg-[#141419]/98 p-2 shadow-2xl backdrop-blur-xl">
+                        <div className="mb-1.5 flex items-center justify-between px-1 text-[10px] text-zinc-400">
+                          <span>发送延迟</span>
+                          <span className="font-mono text-zinc-500">
+                            {((config.send_delay_ms ?? 0) / 1000).toFixed(1)}s
+                          </span>
+                        </div>
+                        <div className="grid grid-cols-3 gap-1">
+                          {[0, 500, 1000, 2000, 3000, 5000].map((ms) => {
+                            const active = (config.send_delay_ms ?? 0) === ms;
+                            return (
+                              <button
+                                key={ms}
+                                type="button"
+                                onClick={() => {
+                                  onSaveConfig({ ...config, send_delay_ms: ms }, true);
+                                  setDelayOpen(false);
+                                }}
+                                className={cn(
+                                  'rounded-lg px-2 py-1 font-mono text-[11px] transition-colors',
+                                  active
+                                    ? 'bg-amber-400/25 text-amber-100 ring-1 ring-amber-400/50'
+                                    : 'bg-white/[0.04] text-zinc-300 hover:bg-white/[0.1]'
+                                )}
+                              >
+                                {ms === 0 ? '关闭' : `${ms / 1000}s`}
+                              </button>
+                            );
+                          })}
+                        </div>
+                        <div className="mt-2 flex items-center gap-1.5 border-t border-white/[0.07] pt-2">
+                          <span className="text-[10px] text-zinc-500">自定义(秒)</span>
+                          <input
+                            type="number"
+                            min={0}
+                            max={30}
+                            step={0.5}
+                            value={Number(((config.send_delay_ms ?? 0) / 1000).toFixed(1))}
+                            onChange={(e) => {
+                              const sec = Math.min(30, Math.max(0, Number(e.target.value) || 0));
+                              onSaveConfig(
+                                { ...config, send_delay_ms: Math.round(sec * 1000) },
+                                true
+                              );
+                            }}
+                            className="w-16 rounded-md border border-white/10 bg-zinc-950 px-1.5 py-0.5 text-right font-mono text-[11px] text-zinc-100 outline-none"
+                          />
+                        </div>
+                      </div>
+                    )}
+                  </div>
+
                   <motion.button
                     whileTap={{ scale: 0.94 }}
                     type="button"

@@ -67,6 +67,7 @@ export interface AppConfig {
   overlay_auto_hide?: boolean;
   overlay_width?: number;
   overlay_opacity?: number;
+  send_delay_ms?: number;
 
   presets: VoicePreset[];
   quick_phrases: string[];

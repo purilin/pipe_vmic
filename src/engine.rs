@@ -349,6 +349,34 @@ impl FishVMicEngine {
         }
     }
 
+    /// Wait `send_delay_ms` (if configured > 0) before speaking/playing, checking `cancel_speak` every 50ms.
+    /// Returns `true` if cancelled during the countdown.
+    async fn wait_send_delay(&self) -> bool {
+        let delay_ms = self.config.read().unwrap().send_delay_ms.min(30_000);
+        if delay_ms == 0 {
+            return false;
+        }
+        let secs = delay_ms as f32 / 1000.0;
+        let _ = self.events.send(EngineEvent::Status {
+            text: format!("⏳ 延迟 {:.1}s 后播放（可打断）...", secs),
+        });
+        let mut waited = 0u32;
+        while waited < delay_ms {
+            if self.cancel_speak.load(Ordering::Relaxed) {
+                let _ = self.events.send(EngineEvent::Status { text: "已取消延迟发送".into() });
+                return true;
+            }
+            let step = (delay_ms - waited).min(50);
+            tokio::time::sleep(Duration::from_millis(step as u64)).await;
+            waited += step;
+        }
+        if self.cancel_speak.load(Ordering::Relaxed) {
+            let _ = self.events.send(EngineEvent::Status { text: "已取消延迟发送".into() });
+            return true;
+        }
+        false
+    }
+
     pub async fn speak(
         &self,
         text: &str,
@@ -375,6 +403,9 @@ impl FishVMicEngine {
 
         let _guard = self.speak_lock.lock().await;
         self.cancel_speak.store(false, Ordering::Relaxed);
+        if self.wait_send_delay().await {
+            return Err(anyhow!("已取消延迟发送"));
+        }
         let t0 = Instant::now();
 
         let (transport, voice_name) = {
@@ -514,6 +545,9 @@ impl FishVMicEngine {
             }
             let _guard = self.speak_lock.lock().await;
             self.cancel_speak.store(false, Ordering::Relaxed);
+            if self.wait_send_delay().await {
+                return Ok(());
+            }
             let _ = self.events.send(EngineEvent::Status {
                 text: "正在重播已生成音频...".into(),
             });
@@ -615,6 +649,9 @@ impl FishVMicEngine {
         }
         let _guard = self.speak_lock.lock().await;
         self.cancel_speak.store(false, Ordering::Relaxed);
+        if self.wait_send_delay().await {
+            return Ok(());
+        }
         let _ = self.events.send(EngineEvent::Status {
             text: "正在播放收藏音频...".into(),
         });
